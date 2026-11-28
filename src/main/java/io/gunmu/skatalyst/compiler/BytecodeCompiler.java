@@ -50,6 +50,7 @@ public final class BytecodeCompiler {
 	private static final Type EVENT_TYPE = Type.getType(Event.class);
 	private static final String WALK = Type.getMethodDescriptor(TRIGGER_ITEM, TRIGGER_ITEM, EVENT_TYPE);
 	private static final String WALK_CHUNK = Type.getMethodDescriptor(TRIGGER_ITEM, Type.INT_TYPE, EVENT_TYPE);
+	private static final String WRITE_THROUGH = Type.getMethodDescriptor(TRIGGER_ITEM, EVENT_TYPE);
 	private static final String WALK_FAILURE = Type.getInternalName(CompiledCode.WalkFailure.class);
 	private static final Handle CLASS_DATA = new Handle(H_INVOKESTATIC, Type.getInternalName(MethodHandles.class),
 		"classDataAt", Type.getMethodDescriptor(Type.getType(Object.class), Type.getType(MethodHandles.Lookup.class),
@@ -85,15 +86,15 @@ public final class BytecodeCompiler {
 		Type[] arguments = new Type[DirectFunction.MAX_PARAMETERS];
 		Arrays.fill(arguments, object);
 		MethodVisitor method = writer.visitMethod(ACC_PUBLIC, "invoke", Type.getMethodDescriptor(object, arguments), null, null);
-		Emitter emitter = new Emitter(method, TriggerItem.skatalystWalkHandle());
+		Emitter emitter = new Emitter(new ClassBindings(writer), method, TriggerItem.skatalystWalkHandle(), EVENT);
 		emitter.nextLocal = arguments.length + 1;
 		method.visitCode();
 		emit.accept(emitter);
 		method.visitMaxs(0, 0);
 		method.visitEnd();
 		writer.visitEnd();
-		return new DirectFunction(parameters, (DirectFunction.Body) link(writer, emitter.constants, export, true), conversion,
-			List.copyOf(emitter.dependencies));
+		return new DirectFunction(parameters, (DirectFunction.Body) link(writer, emitter.bindings.constants, export, true), conversion,
+			List.copyOf(emitter.bindings.dependencies));
 	}
 
 	public static CompiledCode compile(Trigger trigger, Map<TriggerItem, Optimization> optimizations) {
@@ -164,7 +165,7 @@ public final class BytecodeCompiler {
 		writeConstructor(writer);
 
 		MethodVisitor method = writer.visitMethod(ACC_PUBLIC, "walk", WALK_CHUNK, null, null);
-		Emitter emitter = new Emitter(method, walkHandle);
+		Emitter emitter = new Emitter(new ClassBindings(writer), method, walkHandle, EVENT);
 		Label[] labels = new Label[items.size()];
 		Map<TriggerItem, Label> targets = new IdentityHashMap<>();
 		for (int index = 0; index < items.size(); index++) {
@@ -249,7 +250,7 @@ public final class BytecodeCompiler {
 		method.visitMaxs(0, 0);
 		method.visitEnd();
 		writer.visitEnd();
-		return new EncodedChunk(writer, emitter.constants, optimized, emitter.dependencies, methodEnd.getOffset());
+		return new EncodedChunk(writer, emitter.bindings.constants, optimized, emitter.bindings.dependencies, methodEnd.getOffset());
 	}
 
 	private record EncodedChunk(ClassWriter writer, List<Object> constants, List<TriggerItem> optimized,
@@ -377,23 +378,36 @@ public final class BytecodeCompiler {
 		}
 	}
 
-	public static final class Emitter {
-
-		private final MethodVisitor method;
-		private final MethodHandle walkHandle;
+	private static final class ClassBindings {
+		private final ClassWriter writer;
 		private final List<Object> constants = new ArrayList<>();
 		private final Map<Object, Integer> constantIndices = new IdentityHashMap<>();
 		private final List<BooleanSupplier> dependencies = new ArrayList<>();
 		private @Nullable Map<Object, Integer> localNameIndices;
+		private int statementHelpers;
+
+		private ClassBindings(ClassWriter writer) {
+			this.writer = writer;
+		}
+	}
+
+	public static final class Emitter {
+
+		private final ClassBindings bindings;
+		private final MethodVisitor method;
+		private final MethodHandle walkHandle;
+		private final int eventLocal;
 		private int nextLocal;
 		private boolean fixedSuccessor;
 		private @Nullable TriggerItem successor;
 		private @Nullable TriggerItem regionTail;
 		private @Nullable TriggerItem preparedOriginal;
 
-		private Emitter(MethodVisitor method, MethodHandle walkHandle) {
+		private Emitter(ClassBindings bindings, MethodVisitor method, MethodHandle walkHandle, int eventLocal) {
+			this.bindings = bindings;
 			this.method = method;
 			this.walkHandle = walkHandle;
+			this.eventLocal = eventLocal;
 		}
 
 		private void start(TriggerItem item, boolean prepareOriginal) {
@@ -422,7 +436,7 @@ public final class BytecodeCompiler {
 		}
 
 		public void dependOn(BooleanSupplier active) {
-			dependencies.add(active);
+			bindings.dependencies.add(active);
 		}
 
 		public MethodVisitor method() {
@@ -430,11 +444,31 @@ public final class BytecodeCompiler {
 		}
 
 		public void loadEvent() {
-			method.visitVarInsn(ALOAD, EVENT);
+			method.visitVarInsn(ALOAD, eventLocal);
 		}
 
 		public void loadConstant(Object value, Class<?> type) {
-			loadConstant(value, type, constantIndices);
+			loadConstant(value, type, bindings.constantIndices);
+		}
+
+		/**
+		 * Emits a chunk-local statement method whose body leaves the actual successor on the stack.
+		 */
+		public void emitStatementHelper(Consumer<Emitter> body) {
+			String name = "writeThrough$" + bindings.statementHelpers++;
+			MethodVisitor helperMethod = bindings.writer.visitMethod(ACC_PRIVATE | ACC_STATIC, name, WRITE_THROUGH, null, null);
+			Emitter helper = new Emitter(bindings, helperMethod, walkHandle, 0);
+			helper.nextLocal = 1;
+			// private static TriggerItem writeThrough$N(Event event) { return executeStatement(event); }
+			helperMethod.visitCode();
+			body.accept(helper);
+			helperMethod.visitInsn(ARETURN);
+			helperMethod.visitMaxs(0, 0);
+			helperMethod.visitEnd();
+
+			// TriggerItem next = writeThrough$N(event);
+			loadEvent();
+			method.visitMethodInsn(INVOKESTATIC, HIDDEN_NAME, name, WRITE_THROUGH, false);
 		}
 
 		public void loadLocalName(String name) {
@@ -450,14 +484,14 @@ public final class BytecodeCompiler {
 
 		private void loadLocalNameConstant(Object value, Class<?> type) {
 			// Local variable lookups and write guards use the contents of these keys.
-			if (localNameIndices == null) localNameIndices = new HashMap<>();
-			loadConstant(value, type, localNameIndices);
+			if (bindings.localNameIndices == null) bindings.localNameIndices = new HashMap<>();
+			loadConstant(value, type, bindings.localNameIndices);
 		}
 
 		private void loadConstant(Object value, Class<?> type, Map<Object, Integer> indices) {
 			int index = indices.computeIfAbsent(value, ignored -> {
-				int nextIndex = constants.size();
-				constants.add(value);
+				int nextIndex = bindings.constants.size();
+				bindings.constants.add(value);
 				return nextIndex;
 			});
 			method.visitLdcInsn(new ConstantDynamic("_", Type.getDescriptor(type), CLASS_DATA, index));

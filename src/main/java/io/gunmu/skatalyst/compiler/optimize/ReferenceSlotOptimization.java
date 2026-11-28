@@ -126,7 +126,8 @@ public final class ReferenceSlotOptimization {
 		List<LiveInput> liveInputs = new ArrayList<>(inputs.size());
 		for (var input : inputs.entrySet())
 			liveInputs.add(new LiveInput(input.getKey(), List.copyOf(input.getValue())));
-		var plan = new Region(List.copyOf(assignments), List.copyOf(liveInputs), List.copyOf(names), List.copyOf(writes.values()));
+		var immediate = NumericStatementOptimization.plan((EffChange) assignments.getFirst().effect());
+		var plan = new Region(List.copyOf(assignments), List.copyOf(liveInputs), List.copyOf(names), List.copyOf(writes.values()), immediate);
 		result.put(assignments.getFirst().effect(), plan);
 	}
 
@@ -174,17 +175,19 @@ public final class ReferenceSlotOptimization {
 	private record LiveInput(String name, List<Variable<?>> views) {
 	}
 
-	private record Region(List<Assignment> assignments, List<LiveInput> inputs, List<String> names, List<Assignment> writes) implements BytecodeCompiler.Optimization {
+	private record Region(List<Assignment> assignments, List<LiveInput> inputs, List<String> names, List<Assignment> writes,
+			@Nullable NumericStatementOptimization immediate) implements BytecodeCompiler.Optimization {
 		@Override
 		public void emit(BytecodeCompiler.Emitter emitter) {
 			MethodVisitor method = emitter.method();
 			Label miss = new Label();
+			Label noBatch = immediate == null ? miss : new Label();
 			Label done = new Label();
 			for (int index = 1; index < assignments.size(); index++) {
 				CoreOptimizations.guardSuccessor(emitter, assignments.get(index - 1).effect(),
 					assignments.get(index).effect(), miss);
 			}
-			CoreOptimizations.guardScalarWrites(emitter, writes.stream().map(Assignment::target).toList(), miss);
+			CoreOptimizations.guardScalarWrites(emitter, writes.stream().map(Assignment::target).toList(), noBatch);
 			Map<String, Integer> slots = new LinkedHashMap<>();
 			for (String name : names)
 				slots.put(name, emitter.newLocal(OBJECT_TYPE));
@@ -221,6 +224,11 @@ public final class ReferenceSlotOptimization {
 			method.visitJumpInsn(GOTO, done);
 			method.visitLabel(miss);
 			emitter.walkOriginal(assignments.getFirst().effect());
+			if (immediate != null) {
+				method.visitJumpInsn(GOTO, done);
+				method.visitLabel(noBatch);
+				immediate.emit(emitter);
+			}
 			method.visitLabel(done);
 		}
 	}

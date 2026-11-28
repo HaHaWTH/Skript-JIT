@@ -185,18 +185,8 @@ sealed interface NumericExpression {
 		if (left == null || right == null) {
 			return null;
 		}
-		Operation<?, ?, ?> builtin;
-		if (operator == Operator.ADDITION) {
-			builtin = DefaultOperations.ADD_NUMBERS;
-		} else if (operator == Operator.SUBTRACTION) {
-			builtin = DefaultOperations.SUBTRACT_NUMBERS;
-		} else if (operator == Operator.MULTIPLICATION) {
-			builtin = DefaultOperations.MULTIPLY_NUMBERS;
-		} else if (operator == Operator.DIVISION) {
-			builtin = DefaultOperations.DIVIDE_NUMBERS;
-		} else {
-			return null; // wtf
-		}
+		var builtin = builtin(operator);
+		if (builtin == null) return null;
 		if (parsed != null) {
 			if (parsed.operation() != builtin) {
 				return null;
@@ -214,6 +204,14 @@ sealed interface NumericExpression {
 			}
 		}
 		return new Binary(operator, left, right);
+	}
+
+	static @Nullable Operation<Number, Number, Number> builtin(Operator operator) {
+		if (operator == Operator.ADDITION) return DefaultOperations.ADD_NUMBERS;
+		if (operator == Operator.SUBTRACTION) return DefaultOperations.SUBTRACT_NUMBERS;
+		if (operator == Operator.MULTIPLICATION) return DefaultOperations.MULTIPLY_NUMBERS;
+		if (operator == Operator.DIVISION) return DefaultOperations.DIVIDE_NUMBERS;
+		return null;
 	}
 
 	record Constant(Number value) implements NumericExpression {
@@ -334,14 +332,20 @@ sealed interface NumericExpression {
 		public void emit(Emitter emitter, Map<String, Slot> slots, int iteration, Label overflow) {
 			MethodVisitor method = emitter.method();
 			NumericKind kind = kind();
-			int opcode = operator == Operator.ADDITION ? IADD : operator == Operator.SUBTRACTION ? ISUB
-				: operator == Operator.MULTIPLICATION ? IMUL : IDIV;
 			int leftLocal = emitter.newLocal(kind.type);
 			int rightLocal = emitter.newLocal(kind.type);
 			emitOperand(left, emitter, slots, iteration, overflow, kind);
 			method.visitVarInsn(kind.storeOpcode(), leftLocal);
 			emitOperand(right, emitter, slots, iteration, overflow, kind);
 			method.visitVarInsn(kind.storeOpcode(), rightLocal);
+			emitOperation(emitter, operator, kind, leftLocal, rightLocal, overflow);
+		}
+
+		static void emitOperation(Emitter emitter, Operator operator, NumericKind kind, int leftLocal, int rightLocal,
+				Label overflow) {
+			MethodVisitor method = emitter.method();
+			int opcode = operator == Operator.ADDITION ? IADD : operator == Operator.SUBTRACTION ? ISUB
+				: operator == Operator.MULTIPLICATION ? IMUL : IDIV;
 			method.visitVarInsn(kind.loadOpcode(), leftLocal);
 			method.visitVarInsn(kind.loadOpcode(), rightLocal);
 			method.visitInsn(kind.type.getOpcode(opcode));

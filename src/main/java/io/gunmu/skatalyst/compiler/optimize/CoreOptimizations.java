@@ -56,7 +56,11 @@ public final class CoreOptimizations {
 			} else if (item.getClass() == SecWhile.class) {
 				optimization = NumericLoopOptimization.plan((SecWhile) item);
 			} else if (item.getClass() == EffChange.class) {
-				optimization = StringConcatenationOptimization.plan((EffChange) item);
+				EffChange change = (EffChange) item;
+				optimization = StringConcatenationOptimization.plan(change);
+				if (optimization == null && !result.containsKey(item)) {
+					optimization = NumericStatementOptimization.plan(change);
+				}
 			}
 			if (optimization != null) {
 				result.put(item, optimization);

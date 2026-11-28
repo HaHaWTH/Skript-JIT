@@ -429,23 +429,25 @@ public interface Expression<T> extends SyntaxElement, Debuggable, Loopable<T>, S
 		if (changed instanceof Variable) {
 			newDelta = new Object[delta.length];
 			for (int i = 0; i < delta.length; i++) {
-				Object value = delta[i];
-				if (value instanceof Slot) {
-					ItemStack item = ((Slot) value).getItem();
-					if (item != null) {
-						item = item.clone(); // ItemStack in inventory is mutable
-					}
-
-					newDelta[i] = item;
-				} else {
-					newDelta[i] = Classes.clone(delta[i]);
-				}
+				newDelta[i] = skatalystPrepareVariableValue(delta[i]);
 			}
 		}
 		// Everything else (inventories, actions, etc.) does not need special handling
 
 		// Return the given delta or an Object[] copy of it, with some values transformed
 		return newDelta == null ? delta : newDelta;
+	}
+
+	/**
+	 * Prepares one value for a variable change using the default {@link #beforeChange} semantics.
+	 */
+	@ApiStatus.Internal
+	static @Nullable Object skatalystPrepareVariableValue(@Nullable Object value) {
+		if (value instanceof Slot slot) {
+			ItemStack item = slot.getItem();
+			return item == null ? null : item.clone();
+		}
+		return Classes.clone(value);
 	}
 
 	@Override

@@ -18,12 +18,19 @@ import io.gunmu.skatalyst.compiler.CompiledCode;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
+import org.objectweb.asm.ClassWriter;
 import org.skriptlang.skript.lang.script.Script;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -237,6 +244,22 @@ public class SkatalystExecutionTest {
 		} finally {
 			Skatalyst.invalidate(trigger);
 		}
+	}
+
+	static byte[] generatedChunkBytes(TriggerItem root, Map<TriggerItem, BytecodeCompiler.Optimization> plans,
+			int maxItems) throws ReflectiveOperationException {
+		// Hidden classes have no resource. Inspect the production encoder's class bytes.
+		var collect = BytecodeCompiler.class.getDeclaredMethod("collect", TriggerItem.class, TriggerItem.class,
+			TriggerItem.class, TriggerItem.class, List.class, Set.class);
+		collect.setAccessible(true);
+		var items = new ArrayList<>();
+		collect.invoke(null, root, null, null, null, items, Collections.newSetFromMap(new IdentityHashMap<>()));
+		var encode = BytecodeCompiler.class.getDeclaredMethod("encodeChunk", List.class, MethodHandle.class, Map.class);
+		encode.setAccessible(true);
+		var chunk = encode.invoke(null, items.subList(0, Math.min(items.size(), maxItems)), TriggerItem.skatalystWalkHandle(), plans);
+		var writer = chunk.getClass().getDeclaredMethod("writer");
+		writer.setAccessible(true);
+		return ((ClassWriter) writer.invoke(chunk)).toByteArray();
 	}
 
 	static <T> T parseBody(String source, Function<SectionNode, T> parse) throws IOException {

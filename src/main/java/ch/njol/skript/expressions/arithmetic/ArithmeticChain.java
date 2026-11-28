@@ -46,7 +46,6 @@ public class ArithmeticChain<L, R, T> implements ArithmeticGettable<T> {
 
 	@Override
 	@Nullable
-	@SuppressWarnings("unchecked")
 	public T get(Event event) {
 		L left = this.left.get(event);
 		if (left == null && this.left instanceof ArithmeticChain)
@@ -56,6 +55,16 @@ public class ArithmeticChain<L, R, T> implements ArithmeticGettable<T> {
 		if (right == null && this.right instanceof ArithmeticChain)
 			return null;
 
+		return skatalystCalculate(left, right);
+	}
+
+	/**
+	 * Calculates this step with operands that have already been evaluated in script order.
+	 */
+	@ApiStatus.Internal
+	@Nullable
+	@SuppressWarnings("unchecked")
+	public T skatalystCalculate(@Nullable L left, @Nullable R right) {
 		Class<? extends L> leftClass = left != null
 			? (Class<? extends L>) left.getClass()
 			: this.left.getReturnType();

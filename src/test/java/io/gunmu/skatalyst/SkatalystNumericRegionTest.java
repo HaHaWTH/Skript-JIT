@@ -18,11 +18,12 @@ import io.gunmu.skatalyst.compiler.optimize.CoreOptimizations;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 
 import java.io.IOException;
-import java.lang.invoke.MethodHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -315,13 +316,19 @@ public class SkatalystNumericRegionTest {
 
 	@Test
 	public void generatedVariantsReadEachInputOnceAndContainMixedArithmetic() throws ReflectiveOperationException, IOException {
-		var constructor = BytecodeCompiler.Emitter.class.getDeclaredConstructor(MethodVisitor.class, MethodHandle.class);
-		constructor.setAccessible(true);
 		for (String source : List.of("add {_index} to {_total}", "while {_index} < 4:\n" + DYNAMIC_LOOP_BODY,
 				"loop 4 times:\n" + DYNAMIC_LOOP_BODY)) {
 			Fixture fixture = fixture(source);
+			TriggerItem item = fixture.items.getFirst();
 			var instructions = new NumericInstructions();
-			fixture.plan.emit(constructor.newInstance(instructions, TriggerItem.skatalystWalkHandle()));
+			// A one-entry chunk keeps the paths within a single invocation of the numeric region.
+			var bytecode = SkatalystExecutionTest.generatedChunkBytes(item, Map.of(item, fixture.plan), 1);
+			new ClassReader(bytecode).accept(new ClassVisitor(ASM5) {
+				@Override
+				public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+					return name.equals("walk") ? instructions : null;
+				}
+			}, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 			instructions.assertSharedReads(source);
 			assertTrue(source, instructions.longAddition && instructions.doubleAddition && instructions.longToDouble);
 		}
@@ -375,6 +382,9 @@ public class SkatalystNumericRegionTest {
 			longAddition |= opcode == LADD;
 			doubleAddition |= opcode == DADD;
 			longToDouble |= opcode == L2D;
+			if (opcode == ARETURN || opcode == ATHROW) {
+				flow.add(new Flow(-1, null, false));
+			}
 		}
 
 		private void assertSharedReads(String source) {

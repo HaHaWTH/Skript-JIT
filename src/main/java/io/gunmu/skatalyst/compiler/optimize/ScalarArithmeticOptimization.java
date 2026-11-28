@@ -90,9 +90,11 @@ final class ScalarArithmeticOptimization {
 
 	private static BytecodeCompiler.Optimization plan(TriggerItem first, TriggerItem last, List<NumericRegion> plans, @Nullable TriggerItem comparison) {
 		Set<NumericCall> intrinsics = CoreOptimizations.numericIntrinsics(plans);
+		var immediate = NumericStatementOptimization.plan((EffChange) first);
 		BytecodeCompiler.Optimization optimization = emitter -> {
 			MethodVisitor method = emitter.method();
 			Label miss = new Label();
+			Label noBatch = immediate == null ? miss : new Label();
 			Label done = new Label();
 			CoreOptimizations.guardNumericIntrinsics(emitter, intrinsics, miss);
 			NumericRegion region = plans.getFirst();
@@ -100,7 +102,7 @@ final class ScalarArithmeticOptimization {
 			if (comparison != null) {
 				CoreOptimizations.guardSuccessor(emitter, last, comparison, miss);
 			}
-			CoreOptimizations.guardScalarWrites(emitter, List.copyOf(region.writes.keySet()), miss);
+			CoreOptimizations.guardScalarWrites(emitter, List.copyOf(region.writes.keySet()), noBatch);
 			var inputs = NumericRegion.sharedInputs(plans, emitter);
 			for (NumericRegion variant : plans) {
 				Label nextKind = new Label();
@@ -146,6 +148,11 @@ final class ScalarArithmeticOptimization {
 			}
 			method.visitLabel(miss);
 			emitter.walkOriginal(first);
+			if (immediate != null) {
+				method.visitJumpInsn(GOTO, done);
+				method.visitLabel(noBatch);
+				immediate.emit(emitter);
+			}
 			method.visitLabel(done);
 		};
 		return intrinsics.isEmpty() ? optimization : BytecodeCompiler.Optimization.ownedExposure(optimization);

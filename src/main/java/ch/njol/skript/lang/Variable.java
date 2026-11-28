@@ -625,47 +625,51 @@ public class Variable<T> implements Expression<T>, KeyReceiverExpression<T>, Key
 						}
 					}
 				} else {
-					Object originalValue = get(event);
-					Class<?> clazz = originalValue == null ? null : originalValue.getClass();
-					Operator operator = mode == ChangeMode.ADD ? Operator.ADDITION : Operator.SUBTRACTION;
-					Changer<?> changer;
-					Class<?>[] classes;
-					if (clazz == null || !Arithmetics.getOperations(operator, clazz).isEmpty()) {
-						boolean changed = false;
-						for (Object newValue : delta) {
-							OperationInfo info = Arithmetics.getOperationInfo(operator, clazz != null ? (Class) clazz : newValue.getClass(), newValue.getClass());
-							if (info == null)
-								continue;
-
-							Object value = originalValue == null ? Arithmetics.getDefaultValue(info.left()) : originalValue;
-							if (value == null)
-								continue;
-
-							originalValue = info.operation().calculate(value, newValue);
-							changed = true;
-						}
-						if (changed)
-							set(event, originalValue);
-					} else if ((changer = Classes.getSuperClassInfo(clazz).getChanger()) != null && (classes = changer.acceptChange(mode)) != null) {
-						Object[] originalValueArray = (Object[]) Array.newInstance(originalValue.getClass(), 1);
-						originalValueArray[0] = originalValue;
-
-						Class<?>[] classes2 = new Class<?>[classes.length];
-						for (int i = 0; i < classes.length; i++)
-							classes2[i] = classes[i].isArray() ? classes[i].getComponentType() : classes[i];
-
-						ArrayList<Object> convertedDelta = new ArrayList<>();
-						for (Object value : delta) {
-							Object convertedValue = Converters.convert(value, classes2);
-							if (convertedValue != null)
-								convertedDelta.add(convertedValue);
-						}
-
-						ChangerUtils.change(changer, originalValueArray, convertedDelta.toArray(), mode);
-
-					}
+					skatalystChangeScalar(event, get(event), delta, mode);
 				}
 				break;
+		}
+	}
+
+	/**
+	 * Applies a scalar ADD, REMOVE or REMOVE_ALL using an already-read target and prepared delta.
+	 */
+	@ApiStatus.Internal
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	public void skatalystChangeScalar(Event event, @Nullable Object originalValue, Object[] delta, ChangeMode mode) {
+		Class<?> clazz = originalValue == null ? null : originalValue.getClass();
+		Operator operator = mode == ChangeMode.ADD ? Operator.ADDITION : Operator.SUBTRACTION;
+		Changer<?> changer;
+		Class<?>[] classes;
+		if (clazz == null || !Arithmetics.getOperations(operator, clazz).isEmpty()) {
+			boolean changed = false;
+			for (Object newValue : delta) {
+				OperationInfo info = Arithmetics.getOperationInfo(operator, clazz != null ? (Class) clazz : newValue.getClass(), newValue.getClass());
+				if (info == null) continue;
+
+				Object value = originalValue == null ? Arithmetics.getDefaultValue(info.left()) : originalValue;
+				if (value == null) continue;
+
+				originalValue = info.operation().calculate(value, newValue);
+				changed = true;
+			}
+			if (changed) set(event, originalValue);
+		} else if ((changer = Classes.getSuperClassInfo(clazz).getChanger()) != null && (classes = changer.acceptChange(mode)) != null) {
+			Object[] originalValueArray = (Object[]) Array.newInstance(originalValue.getClass(), 1);
+			originalValueArray[0] = originalValue;
+
+			Class<?>[] classes2 = new Class<?>[classes.length];
+			for (int i = 0; i < classes.length; i++) {
+				classes2[i] = classes[i].isArray() ? classes[i].getComponentType() : classes[i];
+			}
+
+			ArrayList<Object> convertedDelta = new ArrayList<>();
+			for (Object value : delta) {
+				Object convertedValue = Converters.convert(value, classes2);
+				if (convertedValue != null) convertedDelta.add(convertedValue);
+			}
+
+			ChangerUtils.change(changer, originalValueArray, convertedDelta.toArray(), mode);
 		}
 	}
 
