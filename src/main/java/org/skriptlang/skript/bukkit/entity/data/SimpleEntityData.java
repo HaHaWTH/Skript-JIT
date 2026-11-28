@@ -8,6 +8,7 @@ import ch.njol.skript.util.Utils;
 import ch.njol.util.Kleenean;
 import ch.njol.yggdrasil.Fields;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableList;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.*;
@@ -28,9 +29,34 @@ import static org.skriptlang.skript.bukkit.entity.data.SimpleEntityData.SimpleEn
 
 public class SimpleEntityData extends EntityData<Entity> implements EntityItemTypeComparable {
 
-	private static final List<PatternGroup<SimpleEntityDataInfo>> PATTERN_GROUPS = new ArrayList<>();
+	private static final Object REGISTRATION_LOCK = new Object();
+	private static volatile ClosestGroups closestGroups = new ClosestGroups(ImmutableList.of());
 
 	private static EntityDataPatterns<SimpleEntityDataInfo> GROUPS;
+
+	private static final class ClosestGroups extends ClassValue<PatternGroup<SimpleEntityDataInfo>> {
+		private final ImmutableList<PatternGroup<SimpleEntityDataInfo>> groups;
+
+		private ClosestGroups(ImmutableList<PatternGroup<SimpleEntityDataInfo>> groups) {
+			this.groups = groups;
+		}
+
+		@Override
+		protected @Nullable PatternGroup<SimpleEntityDataInfo> computeValue(Class<?> type) {
+			PatternGroup<SimpleEntityDataInfo> closest = null;
+			Class<?> closestType = null;
+			for (var group : groups) {
+				var info = group.data();
+				assert info != null;
+				Class<?> candidate = info.entityClass();
+				if (candidate.isAssignableFrom(type) && (closestType == null || closestType.isAssignableFrom(candidate))) {
+					closest = group;
+					closestType = candidate;
+				}
+			}
+			return closest;
+		}
+	}
 
 	//<editor-fold desc="register" defaultstate="collapsed">
 	@Internal
@@ -367,7 +393,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 				continue;
 			// Check SimpleEntity to see if it's been manually registered above.
 			// Can not be done through #isRegistered because SimpleEntityData's are registered after this
-			if (PATTERN_GROUPS.stream().anyMatch(group -> {
+			if (closestGroups.groups.stream().anyMatch(group -> {
 				SimpleEntityDataInfo info = group.data();
 				return info != null && info.entityClass().equals(entityClass);}
 			))
@@ -383,7 +409,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 		//</editor-fold>
 
 		//noinspection unchecked
-		GROUPS = new EntityDataPatterns<>(PATTERN_GROUPS.toArray(PatternGroup[]::new));
+		GROUPS = new EntityDataPatterns<>(closestGroups.groups.toArray(PatternGroup[]::new));
 
 		registerInfo(
 			infoBuilder(SimpleEntityData.class, "simple")
@@ -466,26 +492,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 	 */
 	public SimpleEntityData(Class<? extends Entity> entityClass) {
 		assert entityClass != null && entityClass.isInterface() : entityClass;
-		SimpleEntityDataInfo closestInfo = null;
-		int closestPattern = 0;
-		for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
-			SimpleEntityDataInfo groupInfo = group.data();
-			assert groupInfo != null;
-			Class<? extends Entity> infoEntity = groupInfo.entityClass;
-			if (infoEntity.isAssignableFrom(entityClass)) {
-				if (closestInfo == null || closestInfo.entityClass.isAssignableFrom(infoEntity)) {
-					closestInfo = groupInfo;
-					closestPattern = group.index();
-				}
-			}
-		}
-
-		if (closestInfo != null) {
-			this.simpleInfo = closestInfo;
-			super.groupIndex = closestPattern;
-			return;
-		}
-		throw new IllegalStateException();
+		setClosestGroup(closestGroups.get(entityClass));
 	}
 
 	/**
@@ -496,26 +503,18 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 	 */
 	@Internal
 	public SimpleEntityData(Entity entity) {
-		SimpleEntityDataInfo closestInfo = null;
-		int closestPattern = 0;
-		for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
-			SimpleEntityDataInfo groupInfo = group.data();
-			assert groupInfo != null;
-			Class<? extends Entity> infoEntity = groupInfo.entityClass;
-			if (infoEntity.isInstance(entity)) {
-				if (closestInfo == null || closestInfo.entityClass.isAssignableFrom(infoEntity)) {
-					closestInfo = groupInfo;
-					closestPattern = group.index();
-				}
-			}
-		}
+		setClosestGroup(closestGroup(entity));
+	}
 
-		if (closestInfo != null) {
-			this.simpleInfo = closestInfo;
-			super.groupIndex = closestPattern;
-			return;
-		}
-		throw new IllegalStateException();
+	private static @Nullable PatternGroup<SimpleEntityDataInfo> closestGroup(Entity entity) {
+		return entity == null ? null : closestGroups.get(entity.getClass());
+	}
+
+	private void setClosestGroup(@Nullable PatternGroup<SimpleEntityDataInfo> group) {
+		if (group == null) throw new IllegalStateException();
+		simpleInfo = group.data();
+		assert simpleInfo != null;
+		groupIndex = group.index();
 	}
 
 	@Override
@@ -536,23 +535,15 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 	
 	@Override
 	public boolean match(Entity entity) {
-		if (simpleInfo.isSuperType())
-			return simpleInfo.entityClass.isInstance(entity);
-		SimpleEntityDataInfo closest = null;
-		for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
-			SimpleEntityDataInfo groupInfo = group.data();
-			assert groupInfo != null;
-			Class<? extends Entity> infoEntityClass = groupInfo.entityClass;
-			if (infoEntityClass.isInstance(entity)) {
-				if (closest == null || closest.entityClass.isAssignableFrom(infoEntityClass))
-					closest = groupInfo;
-			}
+		if (simpleInfo.isSuperType()) return simpleInfo.entityClass.isInstance(entity);
+		var closest = closestGroup(entity);
+		if (closest == null) {
+			assert false;
+			return false;
 		}
-
-		if (closest != null)
-			return this.simpleInfo.entityClass == closest.entityClass;
-		assert false;
-		return false;
+		var info = closest.data();
+		assert info != null;
+		return simpleInfo.entityClass == info.entityClass;
 	}
 	
 	@Override
@@ -606,7 +597,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 		// 2.16- to 2.17+
 		if (fields.contains("info.codeName")) {
 			String codeName = fields.getAndRemoveObject("info.codeName", String.class);
-			for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
+			for (PatternGroup<SimpleEntityDataInfo> group : closestGroups.groups) {
 				SimpleEntityDataInfo groupInfo = group.data();
 				assert groupInfo != null;
 				if (group.name().toString(false).equalsIgnoreCase(codeName)) {
@@ -622,7 +613,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 		String name = fields.getAndRemoveObject("info.name", String.class);
 		if (name == null)
 			return;
-		for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
+		for (PatternGroup<SimpleEntityDataInfo> group : closestGroups.groups) {
 			SimpleEntityDataInfo groupInfo = group.data();
 			assert groupInfo != null;
 			if (name.equals(groupInfo.name())) {
@@ -739,21 +730,24 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 			Preconditions.checkArgument(name != null);
 			Preconditions.checkArgument(entityClass != null);
 			Preconditions.checkArgument(patterns != null && patterns.length > 0);
-			List<SimpleEntityDataInfo> types = new ArrayList<>();
-			if (isSuperType) {
-				for (PatternGroup<SimpleEntityDataInfo> group : PATTERN_GROUPS) {
-					SimpleEntityDataInfo other = group.data();
-					if (other == null)
-						continue;
-					if (entityClass.isAssignableFrom(other.entityClass())) {
-						types.add(other);
+			synchronized (REGISTRATION_LOCK) {
+				var groups = closestGroups.groups;
+				List<SimpleEntityDataInfo> types = new ArrayList<>();
+				if (isSuperType) {
+					for (PatternGroup<SimpleEntityDataInfo> group : groups) {
+						SimpleEntityDataInfo other = group.data();
+						if (other != null && entityClass.isAssignableFrom(other.entityClass())) {
+							types.add(other);
+						}
 					}
 				}
+				SimpleEntityDataInfo[] subTypes = types.toArray(SimpleEntityDataInfo[]::new);
+				SimpleEntityDataInfo info = new SimpleEntityDataInfo(name, entityClass, isSuperType, allowSpawning, itemTypeComparator, subTypes);
+				PatternGroup<SimpleEntityDataInfo> group = new PatternGroup<>(groups.size(), name, info, patterns);
+				// Publish the matching order and its cache together
+				var updated = ImmutableList.<PatternGroup<SimpleEntityDataInfo>>builderWithExpectedSize(groups.size() + 1);
+				closestGroups = new ClosestGroups(updated.addAll(groups).add(group).build());
 			}
-			SimpleEntityDataInfo[] subTypes = types.toArray(SimpleEntityDataInfo[]::new);
-			SimpleEntityDataInfo info = new SimpleEntityDataInfo(name, entityClass, isSuperType, allowSpawning, itemTypeComparator, subTypes);
-			PatternGroup<SimpleEntityDataInfo> group = new PatternGroup<>(PATTERN_GROUPS.size(), name, info, patterns);
-			PATTERN_GROUPS.add(group);
 		}
 
 	}
