@@ -11,6 +11,19 @@ Optimizes control flow, numeric loops, local variable access, and string concat.
 Skatalyst is enabled by default. Set `enable Skatalyst JIT compiler: false` in
 `plugins/Skript/config.sk` to disable.
 
+### Benchmark
+
+Environment: Paper 26.3 and Corretto 25.0.2
+
+The workload ran each case 180 times per tick and measured 120 ticks after a 40-tick warm-up.
+
+| Metric | JIT off | JIT on |
+| --- | ---: | ---: |
+| Script work per tick (p50) | 18.091 ms | 1.345 ms |
+| Server tick (p50 / p95) | 18.511 / 24.077 ms | 1.759 / 2.862 ms |
+| Counted loop with iteration values (median) | 22.425 µs/op | 0.414 µs/op |
+| Scalar function call (median) | 563 ns/op | 294 ns/op |
+
 ## Requirements
 Skript requires **Paper** to work. You heard it right, **Spigot** does *not* work.
 
