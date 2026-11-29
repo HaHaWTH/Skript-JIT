@@ -343,7 +343,7 @@ public final class Skatalyst {
 			CompiledCode code = null;
 			try {
 				code = compiler.get();
-			} catch (RuntimeException | LinkageError failure) {
+			} catch (RuntimeException | LinkageError failure) { // TODO 这段他妈的理论上永远都不会打印 因为debug开了之后我们他妈的直接把jit关了，得想个优雅的日志方式
 				Skript.debug("Skatalyst compilation failed for " + site.trigger.getDebugLabel() + ": " + failure);
 			} finally {
 				synchronized (LIFECYCLE) {
