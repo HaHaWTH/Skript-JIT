@@ -27,7 +27,9 @@ import java.util.Map;
 
 import static org.objectweb.asm.Opcodes.*;
 
-/** A bounded function body whose speculative writes only touch the JVM invocation's own slots. */
+/**
+ * A bounded function body whose speculative writes only touch the JVM invocation's own slots.
+ */
 final class ScalarFunctionBody {
 
 	private static final Type OBJECT = Type.getType(Object.class);
@@ -51,7 +53,8 @@ final class ScalarFunctionBody {
 			Class<?> boxed = ScalarFunctionOptimization.boxType(result.value);
 			if (result.conversion != null && plan.returns.size() == 1) continue;
 			if (!returnType.isAssignableFrom(boxed)
-					|| result.conversion != null && !result.conversion.expression().skatalystIsIdentityFor(boxed)) return null;
+				|| result.conversion != null && !result.conversion.expression().skatalystIsIdentityFor(boxed))
+				return null;
 		}
 		return plan;
 	}
@@ -61,7 +64,7 @@ final class ScalarFunctionBody {
 	}
 
 	private @Nullable Block block(List<TriggerItem> items, Map<String, NumericKind> defined, @Nullable TriggerItem join,
-			boolean rewritesTail) {
+								  boolean rewritesTail) {
 		if (items.size() > remaining) return null;
 		List<Statement> statements = new ArrayList<>();
 		boolean fallsThrough = true;
@@ -85,7 +88,7 @@ final class ScalarFunctionBody {
 				NumericExpression value = assignment.value();
 				// A stored integral slot has a Long box. An Integer constant can still be a delta or a return.
 				if (ScalarFunctionOptimization.boxType(value) != value.kind().boxed || !value.kind().writesWithoutConversion()
-						|| !cloning.requireNoCloner(ScalarFunctionOptimization.boxType(assignment.source()))) return null;
+					|| !cloning.requireNoCloner(ScalarFunctionOptimization.boxType(assignment.source()))) return null;
 				remaining -= value.nodes() - 1;
 				if (remaining < 0) return null;
 				defined.put(name, value.kind());
@@ -199,10 +202,14 @@ final class ScalarFunctionBody {
 		ScalarFunctionOptimization.emitMiss(emitter, fallback);
 	}
 
-	private record Edge(TriggerItem from, @Nullable TriggerItem next) { }
-	private record Local(String name, NumericKind kind) { }
+	private record Edge(TriggerItem from, @Nullable TriggerItem next) {
+	}
 
-	private record Code(Emitter emitter, Label fallback, List<SecConditional> arms, int taken, Map<Local, Slot> assigned) {
+	private record Local(String name, NumericKind kind) {
+	}
+
+	private record Code(Emitter emitter, Label fallback, List<SecConditional> arms, int taken,
+						Map<Local, Slot> assigned) {
 		Slot slot(String name, NumericKind kind) {
 			return assigned.computeIfAbsent(new Local(name, kind),
 				key -> new Slot(emitter.newLocal(kind.type), -1, emitter.newLocal(OBJECT)));
@@ -254,7 +261,8 @@ final class ScalarFunctionBody {
 		}
 	}
 
-	private record Arm(int index, @Nullable NumericCondition condition, Block body) { }
+	private record Arm(int index, @Nullable NumericCondition condition, Block body) {
+	}
 
 	private record Branch(List<Arm> arms, Map<String, NumericKind> after) implements Statement {
 		@Override

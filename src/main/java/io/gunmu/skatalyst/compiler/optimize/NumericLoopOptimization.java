@@ -29,7 +29,7 @@ final class NumericLoopOptimization {
 
 	static @Nullable BytecodeCompiler.Optimization plan(LoopSection loop) {
 		if (loop instanceof SecLoop counted && (counted.skatalystExposesLocals()
-				|| counted.getLoopedExpression().getClass() != ExprTimes.class)) {
+			|| counted.getLoopedExpression().getClass() != ExprTimes.class)) {
 			return null;
 		}
 		var plans = NumericRegion.plans(loop, loop.skatalystItems(), loop instanceof SecWhile w ? w.skatalystComparison() : null, null);

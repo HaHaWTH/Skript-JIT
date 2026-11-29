@@ -78,7 +78,8 @@ final class ScalarArithmeticOptimization {
 		var change = ((EffChange) item).skatalystChange();
 		return switch (change.mode()) {
 			case ADD, REMOVE -> true;
-			default -> change.source().getClass() == ExprArithmetic.class || CoreOptimizations.hasNumericIntrinsics(item);
+			default ->
+				change.source().getClass() == ExprArithmetic.class || CoreOptimizations.hasNumericIntrinsics(item);
 		};
 	}
 

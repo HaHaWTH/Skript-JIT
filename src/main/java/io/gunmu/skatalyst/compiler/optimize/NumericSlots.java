@@ -29,7 +29,8 @@ final class NumericSlots {
 	private static final Type EVENT = Type.getType(Event.class);
 	private static final String VARIABLES = Type.getInternalName(Variables.class);
 
-	private NumericSlots() {}
+	private NumericSlots() {
+	}
 
 	enum NumericKind {
 		INTEGRAL(Type.LONG_TYPE, Long.class, "longValue"),

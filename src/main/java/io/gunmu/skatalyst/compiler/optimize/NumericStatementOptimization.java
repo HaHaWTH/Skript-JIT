@@ -46,7 +46,7 @@ public final class NumericStatementOptimization implements BytecodeCompiler.Opti
 	private final @Nullable Operator change;
 
 	private NumericStatementOptimization(EffChange effect, Variable<?> target, String name, Expression<?> source,
-			@Nullable Operator change) {
+										 @Nullable Operator change) {
 		this.effect = effect;
 		this.target = target;
 		this.name = name;
@@ -315,7 +315,9 @@ public final class NumericStatementOptimization implements BytecodeCompiler.Opti
 		return slot;
 	}
 
-	/** Runtime classes whose registered operation was verified while planning this statement. */
+	/**
+	 * Runtime classes whose registered operation was verified while planning this statement.
+	 */
 	public static int numericShape(@Nullable Object left, @Nullable Object right) {
 		boolean integralLeft = left instanceof Long || left instanceof Integer;
 		boolean integralRight = right instanceof Long || right instanceof Integer;

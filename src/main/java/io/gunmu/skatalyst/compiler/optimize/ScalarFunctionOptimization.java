@@ -30,25 +30,28 @@ import java.util.Set;
 
 import static org.objectweb.asm.Opcodes.*;
 
-/** Compiles a short scalar script function from its evaluated positional arguments. */
+/**
+ * Compiles a short scalar script function from its evaluated positional arguments.
+ */
 @ApiStatus.Internal
 public final class ScalarFunctionOptimization {
 
 	static final int MAX_OPERATIONS = 24;
+
 	private ScalarFunctionOptimization() {
 	}
 
 	public static @Nullable DirectFunction compile(Trigger trigger, ClassExporter.@Nullable Compilation export) {
 		var signature = trigger.skatalystSite().functionSignature();
 		if (signature == null || signature.returnType() == null || signature.returnType().isArray()
-				|| trigger.skatalystItems().isEmpty() || trigger.getActualNext() != null) return null;
+			|| trigger.skatalystItems().isEmpty() || trigger.getActualNext() != null) return null;
 		Parameter<?>[] parameters = signature.parameters().all();
 		if (parameters.length > DirectFunction.MAX_PARAMETERS) return null;
 		List<String> names = new ArrayList<>(parameters.length);
 		Set<String> foldedNames = new HashSet<>(parameters.length);
 		for (Parameter<?> parameter : parameters) {
 			if (!parameter.isSingle() || !parameter.modifiers().isEmpty()) return null;
-			// A config reload can fold two parsed parameter names into the same local variable.
+			// A config reload can fold two parsed parameter names into the same local variable
 			if (!foldedNames.add(parameter.name().toLowerCase(Locale.ENGLISH))) return null;
 			names.add(parameter.name());
 		}
@@ -59,7 +62,7 @@ public final class ScalarFunctionOptimization {
 	}
 
 	private static @Nullable DirectFunction compileReturn(EffReturn statement, List<String> names, Parameter<?>[] parameters,
-			Class<?> returnType, ClassExporter.@Nullable Compilation export) {
+														  Class<?> returnType, ClassExporter.@Nullable Compilation export) {
 		var expression = statement.skatalystScalarValue();
 		if (!CoreOptimizations.numericCandidate(statement) || expression == null || KeyProviderExpression.canReturnKeys(expression)) {
 			return null;
@@ -103,7 +106,7 @@ public final class ScalarFunctionOptimization {
 	}
 
 	private static @Nullable DirectFunction compileBody(Trigger trigger, List<String> names, Parameter<?>[] parameters,
-			Class<?> returnType, ClassExporter.@Nullable Compilation export) {
+														Class<?> returnType, ClassExporter.@Nullable Compilation export) {
 		List<List<NumericKind>> shapes = new ArrayList<>();
 		List<ScalarFunctionBody> bodies = new ArrayList<>();
 		for (var shape : ScalarFunctionShapes.plan(names, parameters, Map.of())) {
@@ -172,7 +175,9 @@ public final class ScalarFunctionOptimization {
 		emitter.method().visitInsn(ARETURN);
 	}
 
-	/** Applies the original branch-tail rewrites once the numeric body has a return value. */
+	/**
+	 * Applies the original branch-tail rewrites once the numeric body has a return value.
+	 */
 	public static void enterBranches(List<SecConditional> branches, int taken) {
 		for (int index = 0; index < branches.size(); index++) {
 			if ((taken & (1 << index)) != 0) branches.get(index).skatalystEnterBranch();

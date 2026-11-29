@@ -21,12 +21,13 @@ import java.util.Map;
 import static io.gunmu.skatalyst.compiler.optimize.NumericSlots.NumericKind.INTEGRAL;
 import static org.objectweb.asm.Opcodes.*;
 
-record NumericCondition(NumericExpression left, NumericExpression right, Relation failed, boolean longs, boolean identity) {
+record NumericCondition(NumericExpression left, NumericExpression right, Relation failed, boolean longs,
+                        boolean identity) {
 
 	static @Nullable NumericCondition plan(CondCompare compare, @Nullable NumericExpression left, @Nullable NumericExpression right) {
 		var comparison = compare.skatalystComparison();
 		if (comparison == null || left == null || right == null
-				|| left instanceof Binary || right instanceof Binary || left.needsExit() || right.needsExit()) {
+			|| left instanceof Binary || right instanceof Binary || left.needsExit() || right.needsExit()) {
 			return null;
 		}
 		Class<?> first = comparisonType(left);

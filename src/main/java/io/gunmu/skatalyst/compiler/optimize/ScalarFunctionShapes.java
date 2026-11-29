@@ -17,7 +17,8 @@ import static org.objectweb.asm.Opcodes.*;
 
 final class ScalarFunctionShapes {
 
-	private ScalarFunctionShapes() {}
+	private ScalarFunctionShapes() {
+	}
 
 	static List<List<NumericKind>> plan(List<String> names, Parameter<?>[] parameters, Map<String, NumericKind> fixedKinds) {
 		int arity = parameters.length;
@@ -31,7 +32,7 @@ final class ScalarFunctionShapes {
 				NumericKind kind = (shape & (1 << index)) == 0 ? INTEGRAL : DECIMAL;
 				NumericKind fixed = fixedKinds.get(names.get(index));
 				if (!(kind == INTEGRAL ? integral : decimal) || fixed != null && fixed != kind
-						|| !parameters[index].type().isAssignableFrom(kind.boxed)) {
+					|| !parameters[index].type().isAssignableFrom(kind.boxed)) {
 					break;
 				}
 				kinds.add(kind);
@@ -46,7 +47,7 @@ final class ScalarFunctionShapes {
 	}
 
 	private static void emit(Emitter emitter, List<List<NumericKind>> shapes, int start, int end, int parameter,
-			BiConsumer<Emitter, Integer> emitVariant, Label miss) {
+							 BiConsumer<Emitter, Integer> emitVariant, Label miss) {
 		if (parameter < 0) {
 			var kinds = shapes.get(start);
 			if (shapes.size() == 1 || kinds.stream().allMatch(kind -> kind == kinds.getFirst())) {

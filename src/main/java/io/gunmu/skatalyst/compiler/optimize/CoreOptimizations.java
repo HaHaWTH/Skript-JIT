@@ -117,7 +117,7 @@ public final class CoreOptimizations {
 	}
 
 	static boolean retainNumericIntrinsics(TriggerItem item, Set<NumericCall> calls, NumericExpression first,
-			@Nullable NumericExpression second) {
+										   @Nullable NumericExpression second) {
 		var binding = item.skatalystBinding();
 		if (binding == null || !binding.hasNumericIntrinsics()) {
 			return !item.skatalystExposesLocals();

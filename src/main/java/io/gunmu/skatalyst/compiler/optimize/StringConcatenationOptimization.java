@@ -54,8 +54,9 @@ public final class StringConcatenationOptimization {
 		return stringClass == null ? null : new Concatenation(effect, name, source.getMode(), parts, stringClass);
 	}
 
-	record Concatenation(EffChange effect, String target, StringMode mode, List<Object> parts, ClassInfo<String> stringClass)
-			implements BytecodeCompiler.Optimization {
+	record Concatenation(EffChange effect, String target, StringMode mode, List<Object> parts,
+	                     ClassInfo<String> stringClass)
+		implements BytecodeCompiler.Optimization {
 		@Override
 		public void emit(BytecodeCompiler.Emitter emitter) {
 			/*
@@ -90,6 +91,7 @@ public final class StringConcatenationOptimization {
 		}
 	}
 
+	@SuppressWarnings("unused") // Called via ASM 不要删
 	public static String formatStringPart(Expression<?> expression, Event event, StringMode mode) {
 		Object[] values = expression.getArray(event);
 		// VariableString inspects the first element's type before formatting

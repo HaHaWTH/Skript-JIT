@@ -175,8 +175,9 @@ public final class ReferenceSlotOptimization {
 	private record LiveInput(String name, List<Variable<?>> views) {
 	}
 
-	private record Region(List<Assignment> assignments, List<LiveInput> inputs, List<String> names, List<Assignment> writes,
-			@Nullable NumericStatementOptimization immediate) implements BytecodeCompiler.Optimization {
+	private record Region(List<Assignment> assignments, List<LiveInput> inputs, List<String> names,
+						  List<Assignment> writes,
+						  @Nullable NumericStatementOptimization immediate) implements BytecodeCompiler.Optimization {
 		@Override
 		public void emit(BytecodeCompiler.Emitter emitter) {
 			MethodVisitor method = emitter.method();

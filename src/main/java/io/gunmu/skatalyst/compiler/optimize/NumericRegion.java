@@ -62,12 +62,12 @@ final class NumericRegion {
 	}
 
 	static List<NumericRegion> plans(@Nullable LoopSection loop, List<TriggerItem> items,
-			@Nullable CondCompare comparison, @Nullable TriggerItem comparisonOwner) {
+									 @Nullable CondCompare comparison, @Nullable TriggerItem comparisonOwner) {
 		List<EffChange> changes = new ArrayList<>();
 		Map<String, NumericKind> fixedKinds = new HashMap<>();
 		TriggerItem owner = loop == null ? comparisonOwner : loop;
 		if (items.isEmpty() || !collectChanges(items, changes, fixedKinds) || changes.isEmpty()
-				|| owner != null && !CoreOptimizations.inferNumericOperands(owner, fixedKinds)) {
+			|| owner != null && !CoreOptimizations.inferNumericOperands(owner, fixedKinds)) {
 			return List.of();
 		}
 		List<NumericRegion> plans = new ArrayList<>(MAX_VARIANTS);
@@ -96,7 +96,7 @@ final class NumericRegion {
 				assumption.put(input, kind == INTEGRAL ? DECIMAL : INTEGRAL);
 				NumericRegion plan = new NumericRegion(loop, base.defaultKind, assumption);
 				if (plan.build(items, changes, comparison, comparisonOwner) && emittedNodes + plan.nodes <= MAX_VARIANT_NODES
-						&& plan.hasMixedInputs() && !plan.duplicates(plans)) {
+					&& plan.hasMixedInputs() && !plan.duplicates(plans)) {
 					plans.add(plan);
 					emittedNodes += plan.nodes;
 				}
@@ -106,13 +106,14 @@ final class NumericRegion {
 	}
 
 	private boolean build(List<TriggerItem> items, List<EffChange> changes, @Nullable CondCompare comparison,
-			@Nullable TriggerItem comparisonOwner) {
+						  @Nullable TriggerItem comparisonOwner) {
 		inferKinds(changes);
 		Set<String> defined = new HashSet<>();
 		if (loop instanceof SecWhile && (condition = test(comparison, loop, defined)) == null) return false;
 		body = block(items, defined, loop, loop != null);
 		if (body == null) return false;
-		if (loop == null && comparisonOwner != null && (condition = test(comparison, comparisonOwner, defined)) == null) return false;
+		if (loop == null && comparisonOwner != null && (condition = test(comparison, comparisonOwner, defined)) == null)
+			return false;
 		if (nodes > MAX_NODES) return false;
 		for (String name : possibleIntegerSources) {
 			if (Boolean.TRUE.equals(initialReads.get(name))) {
@@ -136,7 +137,7 @@ final class NumericRegion {
 		if (items.size() > MAX_NODES) return false;
 		for (TriggerItem item : items) {
 			if (changes.size() >= MAX_NODES || !CoreOptimizations.numericCandidate(item)
-					|| !CoreOptimizations.inferNumericOperands(item, fixedKinds)) {
+				|| !CoreOptimizations.inferNumericOperands(item, fixedKinds)) {
 				return false;
 			}
 			if (item.getClass() == EffChange.class) {
@@ -312,7 +313,8 @@ final class NumericRegion {
 				references.add(read.name());
 			}
 		}
-		if (!CoreOptimizations.retainNumericIntrinsics(owner, intrinsics, condition.left(), condition.right())) return null;
+		if (!CoreOptimizations.retainNumericIntrinsics(owner, intrinsics, condition.left(), condition.right()))
+			return null;
 		read(condition.left(), defined, true);
 		read(condition.right(), defined, true);
 		return condition;
@@ -361,7 +363,7 @@ final class NumericRegion {
 	}
 
 	Code enter(Emitter emitter, @Nullable SharedInputs inputs, boolean firstVariant,
-			int iteration, Label miss, Label advance, Label leave) {
+			   int iteration, Label miss, Label advance, Label leave) {
 		Map<String, Slot> slots = new LinkedHashMap<>();
 		MethodVisitor method = emitter.method();
 		int temporary = inputs == null ? emitter.newLocal(OBJECT) : -1;
@@ -400,7 +402,8 @@ final class NumericRegion {
 		condition.jumpIfFalse(code.emitter, code.slots, code.iteration, failed);
 	}
 
-	record Code(Emitter emitter, Map<String, Slot> slots, int iteration, Label advance, Label leave, Map<Label, TriggerItem> exits) {
+	record Code(Emitter emitter, Map<String, Slot> slots, int iteration, Label advance, Label leave,
+				Map<Label, TriggerItem> exits) {
 		MethodVisitor method() {
 			return emitter.method();
 		}
@@ -467,7 +470,7 @@ final class NumericRegion {
 	}
 
 	private record Arm(@Nullable NumericCondition test, SecConditional section, Block body,
-	                   TriggerItem join) {
+					   TriggerItem join) {
 		void emit(Code code) {
 			if (body.statements.isEmpty()) return;
 			TriggerItem tail = section.skatalystItems().getLast();

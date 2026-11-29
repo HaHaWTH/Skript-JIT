@@ -67,12 +67,12 @@ sealed interface NumericExpression {
 	}
 
 	static @Nullable NumericExpression parse(Expression<?> expression, Function<String, NumericKind> kinds,
-			@Nullable LoopSection loop, @Nullable ParsedBinding binding) {
+											 @Nullable LoopSection loop, @Nullable ParsedBinding binding) {
 		return parse(expression, kinds, loop, binding, null);
 	}
 
 	private static @Nullable NumericExpression parse(Expression<?> expression, Function<String, NumericKind> kinds,
-			@Nullable LoopSection loop, @Nullable ParsedBinding binding, @Nullable Set<Expression<?>> activeCalls) {
+													 @Nullable LoopSection loop, @Nullable ParsedBinding binding, @Nullable Set<Expression<?>> activeCalls) {
 		if (expression.getClass() == ConvertedExpression.class) {
 			var conversion = (ConvertedExpression<?, ?>) expression;
 			var input = parse(conversion.skatalystInput(), kinds, loop, binding, activeCalls);
@@ -120,7 +120,7 @@ sealed interface NumericExpression {
 	}
 
 	private static @Nullable NumericExpression parse(ArithmeticGettable<?> arithmetic, Function<String, NumericKind> kinds,
-			@Nullable LoopSection loop, @Nullable ParsedBinding binding, @Nullable Set<Expression<?>> activeCalls) {
+													 @Nullable LoopSection loop, @Nullable ParsedBinding binding, @Nullable Set<Expression<?>> activeCalls) {
 		if (arithmetic instanceof ArithmeticExpressionInfo<?> info) {
 			return parse(info.expression(), kinds, loop, binding, activeCalls);
 		}
@@ -132,8 +132,8 @@ sealed interface NumericExpression {
 	}
 
 	private static @Nullable NumericExpression intrinsic(Expression<?> expression, NumericCall call,
-			Function<String, NumericKind> kinds, @Nullable LoopSection loop, ParsedBinding binding,
-			Set<Expression<?>> activeCalls) {
+														 Function<String, NumericKind> kinds, @Nullable LoopSection loop, ParsedBinding binding,
+														 Set<Expression<?>> activeCalls) {
 		var replacement = call.intrinsic();
 		if (replacement == null || !call.isActive()) {
 			return null;
@@ -163,10 +163,11 @@ sealed interface NumericExpression {
 		return new IntrinsicCall(call, replacement.handle(), List.copyOf(operands), result, nodes);
 	}
 
-	record Change(NumericExpression source, NumericExpression value) { }
+	record Change(NumericExpression source, NumericExpression value) {
+	}
 
 	static @Nullable Change change(ChangeMode mode, String target, @Nullable Expression<?> source,
-			Function<String, NumericKind> kinds, @Nullable LoopSection loop, @Nullable ParsedBinding binding) {
+								   Function<String, NumericKind> kinds, @Nullable LoopSection loop, @Nullable ParsedBinding binding) {
 		if (source == null || (mode != ChangeMode.SET && mode != ChangeMode.ADD && mode != ChangeMode.REMOVE)) {
 			return null;
 		}
@@ -269,7 +270,7 @@ sealed interface NumericExpression {
 	}
 
 	record IntrinsicCall(NumericCall binding, MethodHandle handle, List<NumericExpression> operands, NumericKind kind,
-			int nodes) implements NumericExpression {
+						 int nodes) implements NumericExpression {
 		private static final ClassValue<Boolean> DEFAULT_BEFORE_CHANGE = new ClassValue<>() {
 			@Override
 			protected Boolean computeValue(Class<?> type) {
@@ -344,7 +345,7 @@ sealed interface NumericExpression {
 		}
 
 		static void emitOperation(Emitter emitter, Operator operator, NumericKind kind, int leftLocal, int rightLocal,
-				Label overflow) {
+								  Label overflow) {
 			MethodVisitor method = emitter.method();
 			int opcode = operator == Operator.ADDITION ? IADD : operator == Operator.SUBTRACTION ? ISUB
 				: operator == Operator.MULTIPLICATION ? IMUL : IDIV;
