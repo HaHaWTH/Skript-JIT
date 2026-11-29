@@ -10,7 +10,7 @@ import java.util.function.Supplier;
  * A class containing all arguments in a function call.
  */
 public sealed interface FunctionArguments
-		permits FunctionArgumentsImpl {
+		permits FunctionArgumentsImpl, PositionalFunctionArguments {
 
 	/**
 	 * Gets a specific argument by name.

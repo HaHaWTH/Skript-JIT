@@ -4,7 +4,6 @@ import ch.njol.skript.lang.LoopSection;
 import ch.njol.skript.lang.Trigger;
 import ch.njol.skript.lang.TriggerItem;
 import ch.njol.skript.lang.TriggerSection;
-import ch.njol.skript.lang.util.ConvertedExpression;
 import io.gunmu.skatalyst.Skatalyst;
 import io.gunmu.skatalyst.compiler.control.BranchOptimizations;
 import io.gunmu.skatalyst.compiler.debug.ClassExporter;
@@ -23,7 +22,6 @@ import org.objectweb.asm.Type;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -45,6 +43,9 @@ public final class BytecodeCompiler {
 	private static final int CURRENT = 3;
 	private static final int NEXT = 4;
 	private static final String HIDDEN_NAME = "io/gunmu/skatalyst/compiler/CompiledTrigger";
+	private static final String HIDDEN_FUNCTION = "io/gunmu/skatalyst/compiler/CompiledScalarFunction";
+	private static final String OBJECT = Type.getDescriptor(Object.class);
+	private static final String INVOKE_FUNCTION = "(" + OBJECT.repeat(DirectFunction.MAX_PARAMETERS) + ")" + OBJECT;
 	private static final String HANDLE = Type.getInternalName(MethodHandle.class);
 	private static final Type TRIGGER_ITEM = Type.getType(TriggerItem.class);
 	private static final Type EVENT_TYPE = Type.getType(Event.class);
@@ -72,22 +73,19 @@ public final class BytecodeCompiler {
 		return function == null ? code : code.withFunction(function);
 	}
 
-	public static DirectFunction compileFunction(List<String> parameters, @Nullable ConvertedExpression<?, ?> conversion, Consumer<Emitter> emit) {
+	public static DirectFunction compileFunction(List<String> parameters, DirectFunction.@Nullable ReturnConversion conversion, Consumer<Emitter> emit) {
 		return compileFunction(parameters, conversion, emit, null);
 	}
 
-	public static DirectFunction compileFunction(List<String> parameters, @Nullable ConvertedExpression<?, ?> conversion,
+	public static DirectFunction compileFunction(List<String> parameters, DirectFunction.@Nullable ReturnConversion conversion,
 												 Consumer<Emitter> emit, ClassExporter.@Nullable Compilation export) {
 		ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
-		writer.visit(V21, ACC_FINAL | ACC_SUPER, "io/gunmu/skatalyst/compiler/CompiledScalarFunction", null,
+		writer.visit(V21, ACC_FINAL | ACC_SUPER, HIDDEN_FUNCTION, null,
 			"java/lang/Object", new String[]{Type.getInternalName(DirectFunction.Body.class)});
 		writeConstructor(writer);
-		Type object = Type.getType(Object.class);
-		Type[] arguments = new Type[DirectFunction.MAX_PARAMETERS];
-		Arrays.fill(arguments, object);
-		MethodVisitor method = writer.visitMethod(ACC_PUBLIC, "invoke", Type.getMethodDescriptor(object, arguments), null, null);
+		MethodVisitor method = writer.visitMethod(ACC_PUBLIC, "invoke", INVOKE_FUNCTION, null, null);
 		Emitter emitter = new Emitter(new ClassBindings(writer), method, TriggerItem.skatalystWalkHandle(), EVENT);
-		emitter.nextLocal = arguments.length + 1;
+		emitter.nextLocal = DirectFunction.MAX_PARAMETERS + 1;
 		method.visitCode();
 		emit.accept(emitter);
 		method.visitMaxs(0, 0);
@@ -385,6 +383,7 @@ public final class BytecodeCompiler {
 		private final List<BooleanSupplier> dependencies = new ArrayList<>();
 		private @Nullable Map<Object, Integer> localNameIndices;
 		private int statementHelpers;
+		private int functionVariants;
 
 		private ClassBindings(ClassWriter writer) {
 			this.writer = writer;
@@ -469,6 +468,25 @@ public final class BytecodeCompiler {
 			// TriggerItem next = writeThrough$N(event);
 			loadEvent();
 			method.visitMethodInsn(INVOKESTATIC, HIDDEN_NAME, name, WRITE_THROUGH, false);
+		}
+
+		/** Emits a separate scalar function variant with the same argument slots as the dispatcher. */
+		public void emitFunctionVariant(Consumer<Emitter> body) {
+			String name = "variant$" + bindings.functionVariants++;
+			MethodVisitor variantMethod = bindings.writer.visitMethod(ACC_PRIVATE, name, INVOKE_FUNCTION, null, null);
+			Emitter variant = new Emitter(bindings, variantMethod, walkHandle, EVENT);
+			variant.nextLocal = DirectFunction.MAX_PARAMETERS + 1;
+			variantMethod.visitCode();
+			body.accept(variant);
+			variantMethod.visitMaxs(0, 0);
+			variantMethod.visitEnd();
+
+			// return variant$N(first, second, third, fourth);
+			for (int slot = 0; slot <= DirectFunction.MAX_PARAMETERS; slot++) {
+				method.visitVarInsn(ALOAD, slot);
+			}
+			method.visitMethodInsn(INVOKESPECIAL, HIDDEN_FUNCTION, name, INVOKE_FUNCTION, false);
+			method.visitInsn(ARETURN);
 		}
 
 		public void loadLocalName(String name) {

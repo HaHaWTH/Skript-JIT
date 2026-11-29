@@ -1,6 +1,5 @@
 package io.gunmu.skatalyst.compiler.optimize;
 
-import ch.njol.skript.classes.data.DefaultComparators;
 import ch.njol.skript.conditions.CondCompare;
 import ch.njol.skript.effects.EffChange;
 import ch.njol.skript.effects.EffContinue;
@@ -12,7 +11,6 @@ import ch.njol.skript.sections.SecConditional;
 import ch.njol.skript.sections.SecWhile;
 import io.gunmu.skatalyst.addon.ParsedBinding.NumericCall;
 import io.gunmu.skatalyst.compiler.BytecodeCompiler.Emitter;
-import io.gunmu.skatalyst.compiler.control.ComparisonOptimizations;
 import io.gunmu.skatalyst.compiler.optimize.NumericExpression.*;
 import io.gunmu.skatalyst.compiler.optimize.NumericSlots.CloneAssumptions;
 import io.gunmu.skatalyst.compiler.optimize.NumericSlots.NumericKind;
@@ -21,8 +19,6 @@ import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
-import org.skriptlang.skript.lang.comparator.Comparators;
-import org.skriptlang.skript.lang.comparator.Relation;
 
 import java.util.*;
 
@@ -306,36 +302,20 @@ final class NumericRegion {
 
 		NumericExpression left = NumericExpression.parse(binary.first(), this::kind, loop, owner.skatalystBinding());
 		NumericExpression right = NumericExpression.parse(binary.second(), this::kind, loop, owner.skatalystBinding());
-		if (left == null || right == null || left instanceof Binary || right instanceof Binary || left.needsExit() || right.needsExit()) {
-			return null;
-		}
-		Class<?> first = comparisonType(left);
-		Class<?> second = comparisonType(right);
-		boolean dynamic = binary.comparator() == null;
-		if ((dynamic ? Comparators.getComparator(first, second) : binary.comparator()) != DefaultComparators.NUMBERS) {
-			return null;
-		}
-		boolean identity = dynamic && first == Double.class && second == Double.class;
-		if (identity) {
-			if (left instanceof IntrinsicCall || right instanceof IntrinsicCall) {
-				return null;
-			}
-			if (left instanceof Read read) {
+		NumericCondition condition = NumericCondition.plan(compare, left, right);
+		if (condition == null) return null;
+		if (condition.identity()) {
+			if (condition.left() instanceof Read read) {
 				references.add(read.name());
 			}
-			if (right instanceof Read read) {
+			if (condition.right() instanceof Read read) {
 				references.add(read.name());
 			}
 		}
-		if (!CoreOptimizations.retainNumericIntrinsics(owner, intrinsics, left, right)) return null;
-		read(left, defined, true);
-		read(right, defined, true);
-		Relation failed = compare.isNegated() ? binary.relation() : binary.relation().getInverse();
-		return new NumericCondition(left, right, failed, first == Long.class && second == Long.class, identity);
-	}
-
-	private static Class<?> comparisonType(NumericExpression value) {
-		return value instanceof Constant constant ? constant.value().getClass() : value.kind().boxed;
+		if (!CoreOptimizations.retainNumericIntrinsics(owner, intrinsics, condition.left(), condition.right())) return null;
+		read(condition.left(), defined, true);
+		read(condition.right(), defined, true);
+		return condition;
 	}
 
 	static @Nullable SharedInputs sharedInputs(List<NumericRegion> plans, Emitter emitter) {
@@ -417,25 +397,12 @@ final class NumericRegion {
 
 	void jumpIfFalse(Code code, Label failed) {
 		assert condition != null;
-		condition.jumpIfFalse(code, failed);
+		condition.jumpIfFalse(code.emitter, code.slots, code.iteration, failed);
 	}
 
 	record Code(Emitter emitter, Map<String, Slot> slots, int iteration, Label advance, Label leave, Map<Label, TriggerItem> exits) {
 		MethodVisitor method() {
 			return emitter.method();
-		}
-
-		void value(NumericExpression expression) {
-			expression.emit(emitter, slots, iteration, null);
-		}
-
-		void reference(NumericExpression value) {
-			if (value instanceof Constant constant) {
-				emitter.loadConstant(constant.value(), Object.class);
-			} else {
-				Read read = (Read) value;
-				slots.get(read.name()).loadBox(method(), read.kind());
-			}
 		}
 
 		int exitCursor() {
@@ -489,62 +456,13 @@ final class NumericRegion {
 			method.visitVarInsn(value.kind().storeOpcode(), slot.value());
 			if (slot.reference() >= 0) {
 				if (value instanceof Read || value instanceof Constant) {
-					code.reference(value);
+					NumericCondition.loadReference(code.emitter, code.slots, value);
 				} else {
 					method.visitInsn(ACONST_NULL);
 				}
 				method.visitVarInsn(ASTORE, slot.reference());
 			}
 			slot.markDirty(method, true);
-		}
-	}
-
-	private record NumericCondition(NumericExpression left, NumericExpression right, Relation failed,
-									boolean longs, boolean identity) {
-		void jumpIfFalse(Code code, Label target) {
-			MethodVisitor method = code.method();
-			if (longs) {
-				code.value(left);
-				code.value(right);
-				ComparisonOptimizations.jumpIfLongRelation(method, failed, target);
-				return;
-			}
-			/*
-			 * Example for two Double operands when the comparison observes boxed identity.
-			 * Relation actual = Double.isNaN(leftValue) && leftBox == rightBox
-			 *     ? Relation.EQUAL : DefaultComparators.compareDoubles(leftValue, rightValue);
-			 * if (failed.isImpliedBy(actual)) {
-			 *     break condition;
-			 * }
-			 */
-			Label done = new Label();
-			if (identity) {
-				// Only NaN distinguishes boxed identity from the numeric comparator
-				Label ordinary = new Label();
-				code.value(left);
-				method.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "isNaN", "(D)Z", false);
-				method.visitJumpInsn(IFEQ, ordinary);
-				code.reference(left);
-				code.reference(right);
-				method.visitJumpInsn(IF_ACMPEQ, failed.isImpliedBy(Relation.EQUAL) ? target : done);
-				method.visitLabel(ordinary);
-			}
-			Type relation = Type.getType(Relation.class);
-			code.emitter.loadConstant(failed, Relation.class);
-			code.value(left);
-			if (left.kind() == INTEGRAL) {
-				method.visitInsn(L2D);
-			}
-			code.value(right);
-			if (right.kind() == INTEGRAL) {
-				method.visitInsn(L2D);
-			}
-			method.visitMethodInsn(INVOKESTATIC, Type.getInternalName(DefaultComparators.class), "compareDoubles",
-				Type.getMethodDescriptor(relation, Type.DOUBLE_TYPE, Type.DOUBLE_TYPE), false);
-			method.visitMethodInsn(INVOKEVIRTUAL, relation.getInternalName(), "isImpliedBy",
-				Type.getMethodDescriptor(Type.BOOLEAN_TYPE, relation), false);
-			method.visitJumpInsn(IFNE, target);
-			method.visitLabel(done);
 		}
 	}
 
@@ -582,7 +500,7 @@ final class NumericRegion {
 			for (Arm arm : arms) {
 				Label skip = new Label();
 				if (arm.test != null) {
-					arm.test.jumpIfFalse(code, skip);
+					arm.test.jumpIfFalse(code.emitter, code.slots, code.iteration, skip);
 				}
 				arm.emit(code);
 				if (arm != arms.getLast() && arm.body.fallsThrough) {

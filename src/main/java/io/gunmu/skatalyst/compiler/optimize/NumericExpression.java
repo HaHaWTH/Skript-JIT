@@ -85,7 +85,7 @@ sealed interface NumericExpression {
 		if (name != null) {
 			Variable<?> variable = (Variable<?>) expression;
 			NumericKind kind = kinds.apply(name);
-			return variable.skatalystAcceptsRaw(kind.boxed)
+			return kind != null && variable.skatalystAcceptsRaw(kind.boxed)
 				? new Read(name, kind, kind == INTEGRAL && variable.skatalystAcceptsRaw(Integer.class)) : null;
 		}
 		if (loop instanceof SecLoop counted && expression.getClass() == ExprLoopValue.class
@@ -175,8 +175,10 @@ sealed interface NumericExpression {
 			return null;
 		}
 		if (mode == ChangeMode.SET) return new Change(delta, delta);
+		NumericKind targetKind = kinds.apply(target);
+		if (targetKind == null) return null;
 		Operator operator = mode == ChangeMode.ADD ? Operator.ADDITION : Operator.SUBTRACTION;
-		NumericExpression value = binary(operator, null, Object.class, new Read(target, kinds.apply(target), true), delta);
+		NumericExpression value = binary(operator, null, Object.class, new Read(target, targetKind, true), delta);
 		return value == null ? null : new Change(delta, value);
 	}
 

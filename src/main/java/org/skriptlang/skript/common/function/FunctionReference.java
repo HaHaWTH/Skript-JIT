@@ -7,10 +7,12 @@ import ch.njol.skript.lang.function.FunctionRegistry;
 import ch.njol.skript.lang.function.FunctionRegistry.Retrieval;
 import ch.njol.skript.lang.function.FunctionRegistry.RetrievalResult;
 import ch.njol.skript.lang.function.Functions;
+import ch.njol.skript.lang.function.ScriptFunction;
 import ch.njol.skript.registrations.Classes;
 import ch.njol.skript.util.LiteralUtils;
 import ch.njol.skript.util.Utils;
 import com.google.common.base.Preconditions;
+import io.gunmu.skatalyst.compiler.DirectFunction;
 import org.bukkit.Bukkit;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.ApiStatus;
@@ -37,6 +39,7 @@ public final class FunctionReference<T> implements Debuggable {
 	private boolean printedInvalidSignatureWarning;
 	private Function<T> cachedFunction;
 	private LinkedHashMap<String, ArgInfo> cachedArguments;
+	private @Nullable PositionalFunctionArguments.Layout cachedPositionalArguments;
 
 	private record ArgInfo(Expression<?> expression, Class<?> type, Set<Modifier> modifiers) {
 
@@ -166,6 +169,28 @@ public final class FunctionReference<T> implements Debuggable {
 			return null;
 		}
 
+		FunctionArguments args = evaluateArguments(event);
+		Function<T> function = function();
+		if (function == null) { // probably shouldn't be possible?
+			Skript.error("Failed to obtain function for call: %s", toString(null, false));
+			return null;
+		}
+		FunctionEvent<?> fnEvent = new FunctionEvent<>(function);
+
+		if (Functions.callFunctionEvents)
+			Bukkit.getPluginManager().callEvent(fnEvent);
+
+		return function.execute(fnEvent, args);
+	}
+
+	private FunctionArguments evaluateArguments(Event event) {
+		Function<T> current = cachedFunction;
+		if (current instanceof ScriptFunction<?> script && current.getClass() == ScriptFunction.class
+				&& script.skatalystHasDirectEntry()) {
+			var layout = positionalArguments();
+			if (layout != null) return layout.evaluate(event);
+		}
+
 		SequencedMap<String, Object> args = new LinkedHashMap<>();
 		cachedArguments.forEach((k, v) -> {
 			if (v.modifiers().contains(Modifier.KEYED)) {
@@ -180,17 +205,25 @@ public final class FunctionReference<T> implements Debuggable {
 			}
 		});
 
-		Function<T> function = function();
-		if (function == null) { // probably shouldn't be possible?
-			Skript.error("Failed to obtain function for call: %s", toString(null, false));
-			return null;
+		return new FunctionArgumentsImpl(args);
+	}
+
+	private @Nullable PositionalFunctionArguments.Layout positionalArguments() {
+		var layout = cachedPositionalArguments;
+		if (layout != null) return layout;
+		int size = cachedArguments.size();
+		if (size > DirectFunction.MAX_PARAMETERS) return null;
+		var names = new ArrayList<String>(size);
+		var expressions = new ArrayList<Expression<?>>(size);
+		for (var entry : cachedArguments.entrySet()) {
+			ArgInfo argument = entry.getValue();
+			if (argument.type().isArray() || argument.modifiers().contains(Modifier.KEYED)) return null;
+			names.add(entry.getKey());
+			expressions.add(argument.expression());
 		}
-		FunctionEvent<?> fnEvent = new FunctionEvent<>(function);
-
-		if (Functions.callFunctionEvents)
-			Bukkit.getPluginManager().callEvent(fnEvent);
-
-		return function.execute(fnEvent, new FunctionArgumentsImpl(args));
+		layout = new PositionalFunctionArguments.Layout(names, expressions);
+		cachedPositionalArguments = layout;
+		return layout;
 	}
 
 	private KeyedValue<?>[] evaluateKeyed(Expression<?> expression, Event event) {

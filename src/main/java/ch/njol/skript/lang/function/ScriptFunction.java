@@ -7,7 +7,9 @@ import ch.njol.skript.lang.util.SimpleEvent;
 import ch.njol.skript.util.Utils;
 import ch.njol.skript.variables.HintManager;
 import ch.njol.skript.variables.Variables;
+import io.gunmu.skatalyst.compiler.CompiledCode;
 import org.bukkit.event.Event;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.skriptlang.skript.common.function.FunctionArguments;
@@ -86,6 +88,14 @@ public class ScriptFunction<T> extends Function<T> implements ReturnHandler<T> {
 		return type() != null ? returnValues.get() : null;
 	}
 
+	/**
+	 * Whether a call can prepare compact scalar arguments for the current compiled entry.
+	 */
+	@ApiStatus.Internal
+	public boolean skatalystHasDirectEntry() {
+		return trigger.skatalystSite().directFunction() != null;
+	}
+
 	@Override
 	@SuppressWarnings("unchecked")
 	public T execute(@NotNull FunctionEvent<?> event, @NotNull FunctionArguments arguments) {
@@ -95,6 +105,9 @@ public class ScriptFunction<T> extends Function<T> implements ReturnHandler<T> {
 				Object value = direct.invoke(arguments);
 				if (value != null)
 					return (T) direct.convertResult(value);
+			} catch (CompiledCode.WalkFailure failure) {
+				TriggerItem.skatalystReportFailure(trigger, failure.item(), failure.failure());
+				return null;
 			} catch (Throwable failure) {
 				TriggerItem.skatalystReportFailure(trigger, trigger.skatalystItems().getFirst(), failure);
 				return null;
