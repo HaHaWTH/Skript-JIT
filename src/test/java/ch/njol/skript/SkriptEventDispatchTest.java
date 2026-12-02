@@ -25,6 +25,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -84,6 +85,33 @@ public class SkriptEventDispatchTest {
 			assertDispatch(new ProbeEvent(), "normal", "high", "default", "highest");
 		} finally {
 			setDefaultPriority(saved);
+		}
+	}
+
+	@Test
+	public void earlierTriggerCanChangeAnAddonPriorityDuringWarmDispatch() {
+		var warm = new AtomicBoolean();
+		var priority = new AtomicReference<>(EventPriority.NORMAL);
+		register(ProbeEvent.class, "first", new EventFilter(EventPriority.NORMAL, ListeningBehavior.ANY) {
+			@Override
+			public boolean check(Event event) {
+				if (warm.getAndSet(true)) priority.set(EventPriority.HIGH);
+				return true;
+			}
+		});
+		register(ProbeEvent.class, "moving", new EventFilter(EventPriority.NORMAL, ListeningBehavior.ANY) {
+			@Override
+			public EventPriority getEventPriority() {
+				return priority.get();
+			}
+		});
+		register(ProbeEvent.class, "normal", EventPriority.NORMAL, ListeningBehavior.ANY);
+		register(ProbeEvent.class, "high", EventPriority.HIGH, ListeningBehavior.ANY);
+		try {
+			assertDispatch(new ProbeEvent(), "first", "moving", "normal", "high");
+			assertDispatch(new ProbeEvent(), "first", "normal", "moving", "high");
+		} finally {
+			priority.set(EventPriority.NORMAL);
 		}
 	}
 

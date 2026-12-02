@@ -6,6 +6,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Spider;
 import org.junit.Test;
+import org.skriptlang.skript.bukkit.entity.EntityData;
 import org.skriptlang.skript.bukkit.entity.data.SimpleEntityData;
 
 import java.lang.reflect.Proxy;
@@ -49,13 +50,18 @@ public class SimpleEntityDataCacheTest extends SkriptJUnitTest {
 			(proxy, method, arguments) -> { throw new AssertionError("Unexpected entity method: " + method.getName()); });
 		SimpleEntityData spiderType = new SimpleEntityData(Spider.class);
 		assertEquals(Spider.class, new SimpleEntityData(probe).getType());
+		assertEquals(spiderType, EntityData.fromClass(LateBoundSpider.class));
+		assertEquals(spiderType, EntityData.fromEntity(probe));
 		assertTrue(spiderType.isInstance(probe));
 
 		SimpleEntityData.SimpleEntityBuilder.buildSimple(LateBoundSpider.class, "cache probe spider:s @a", "cache probe spider[plural:s]");
 
 		assertEquals(LateBoundSpider.class, new SimpleEntityData(probe).getType());
 		assertFalse(spiderType.isInstance(probe));
-		assertTrue(new SimpleEntityData(LateBoundSpider.class).isInstance(probe));
+		SimpleEntityData registeredType = new SimpleEntityData(LateBoundSpider.class);
+		assertTrue(registeredType.isInstance(probe));
+		assertEquals(registeredType, EntityData.fromClass(LateBoundSpider.class));
+		assertEquals(registeredType, EntityData.fromEntity(probe));
 	}
 
 	public interface LateBoundSpider extends Spider { }

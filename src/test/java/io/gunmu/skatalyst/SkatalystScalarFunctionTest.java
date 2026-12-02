@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.*;
 import static org.objectweb.asm.Opcodes.*;
@@ -299,7 +300,7 @@ public class SkatalystScalarFunctionTest {
 				Bukkit.getPluginManager().registerEvent(FunctionEvent.class, listener, EventPriority.MONITOR, (ignored, event) -> {
 					if (event instanceof FunctionEvent<?> call && call.getFunction() == fixture.function) {
 						events.add(call);
-						trace.add(Boolean.TRUE.equals(ordinaryReturn.get()) ? "event after return" : "event");
+						trace.add(ordinaryReturn.getAsBoolean() ? "event after return" : "event");
 					}
 				}, Skript.getInstance());
 				Functions.callFunctionEvents = true;
@@ -462,10 +463,19 @@ public class SkatalystScalarFunctionTest {
 			return call(reference(function, a, b), expectedDirect);
 		}
 
-		private ThreadLocal<?> ordinaryReturn() throws ReflectiveOperationException {
-			var field = ScriptFunction.class.getDeclaredField("returnValueSet");
+		private BooleanSupplier ordinaryReturn() throws ReflectiveOperationException {
+			var field = ScriptFunction.class.getDeclaredField("returnState");
 			field.setAccessible(true);
-			return (ThreadLocal<?>) field.get(function);
+			var state = (ThreadLocal<?>) field.get(function);
+			var returned = state.get().getClass().getDeclaredField("set");
+			returned.setAccessible(true);
+			return () -> {
+				try {
+					return returned.getBoolean(state.get());
+				} catch (IllegalAccessException exception) {
+					throw new AssertionError(exception);
+				}
+			};
 		}
 
 		private Number call(FunctionReference<Number> reference, boolean expectedDirect) throws ReflectiveOperationException {
@@ -473,7 +483,7 @@ public class SkatalystScalarFunctionTest {
 			try {
 				Number result = reference.execute(ContextlessEvent.get());
 				// Only the ordinary path invokes EffReturn and stores results on the ScriptFunction.
-				assertEquals("unexpected function execution path", !expectedDirect, returned.get());
+				assertEquals("unexpected function execution path", !expectedDirect, returned.getAsBoolean());
 				return result;
 			} finally {
 				function.resetReturnValue();

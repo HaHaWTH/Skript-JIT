@@ -34,6 +34,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 
 	private static EntityDataPatterns<SimpleEntityDataInfo> GROUPS;
 
+	// The cache resolves classes against one immutable registration order.
 	private static final class ClosestGroups extends ClassValue<PatternGroup<SimpleEntityDataInfo>> {
 		private final ImmutableList<PatternGroup<SimpleEntityDataInfo>> groups;
 
@@ -49,6 +50,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 				var info = group.data();
 				assert info != null;
 				Class<?> candidate = info.entityClass();
+				// A later group for the same entity class takes precedence.
 				if (candidate.isAssignableFrom(type) && (closestType == null || closestType.isAssignableFrom(candidate))) {
 					closest = group;
 					closestType = candidate;
@@ -112,7 +114,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 		//<editor-fold desc="1.2" defaultstate="collapsed">
 		buildSimple(IronGolem.class, "iron golem:s @an", "iron golem[plural:s]");
 		buildSimple(Ocelot.class, "ocelot:s @an", "[wild|untamed] <age> ocelot[plural:s]");
-		buildSimple(PigZombie.class, "zombie pig:man:men|zombified piglin:s @a",
+		buildSimple(PigZombie.class, "zombified piglin:s @a",
 			"<age> zombie pigm(an|plural:en)", "<age> zombified piglin[plural:s]", "baby:zombie pigletboy[plural:s]",
 			"baby:zombified piglin (kid[plural:s]|child[plural:ren])");
 		buildSimple(ThrownExpBottle.class, "bottle: of enchanting:s of enchanting @a",
@@ -532,7 +534,7 @@ public class SimpleEntityData extends EntityData<Entity> implements EntityItemTy
 	
 	@Override
 	public void set(Entity entity) {}
-	
+
 	@Override
 	public boolean match(Entity entity) {
 		if (simpleInfo.isSuperType()) return simpleInfo.entityClass.isInstance(entity);

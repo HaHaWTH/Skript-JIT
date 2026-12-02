@@ -17,6 +17,7 @@ import org.bukkit.event.EventPriority;
 import org.skriptlang.skript.bukkit.registration.BukkitSyntaxInfos;
 import ch.njol.skript.util.Utils;
 import org.bukkit.event.Cancellable;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import org.skriptlang.skript.lang.entry.EntryContainer;
 import org.skriptlang.skript.lang.script.Script;
@@ -207,6 +208,14 @@ public abstract class SkriptEvent extends Structure {
 	 */
 	public EventPriority getEventPriority() {
 		return eventPriority != null ? eventPriority : SkriptConfig.defaultEventPriority.value();
+	}
+
+	/** Returns the explicit priority of a parsed core event whose priority is fixed after initialization. */
+	@ApiStatus.Internal
+	public final @Nullable EventPriority getFixedEventPriority() {
+		// Core event classes inherit getEventPriority(). An addon can override it or change the protected field.
+		if (skriptEventInfo == null || getClass().getClassLoader() != SkriptEvent.class.getClassLoader()) return null;
+		return eventPriority;
 	}
 
 	/**

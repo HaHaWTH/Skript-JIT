@@ -60,10 +60,11 @@ public final class SkriptEventHandler {
 	 */
 	private static final Multimap<Class<? extends Event>, Trigger> triggers = ArrayListMultimap.create();
 	private static final Object registrationLock = new Object();
-	private static volatile Map<Class<? extends Event>, Trigger[]> dispatchCache = new ConcurrentHashMap<>();
+	private static final Trigger[][] NO_TRIGGERS = new Trigger[0][];
+	private static volatile Map<Class<? extends Event>, Trigger[][]> dispatchCache = new ConcurrentHashMap<>();
 
-	private static Trigger[] getTriggers(Class<? extends Event> event) {
-		Trigger[] cached = dispatchCache.get(event);
+	private static Trigger[][] getTriggersByPriority(Class<? extends Event> event) {
+		Trigger[][] cached = dispatchCache.get(event);
 		if (cached != null) return cached;
 
 		synchronized (registrationLock) {
@@ -72,20 +73,42 @@ public final class SkriptEventHandler {
 	}
 
 	/**
-	 * Called under the registration lock so the scan sees one set of registrations.
+	 * Resolves matching registrations under the registration lock, preserving their dispatch order.
+	 * Default and addon priorities are evaluated while dispatching and can run at any priority.
 	 */
-	private static Trigger[] resolveTriggers(Class<? extends Event> event) {
+	private static Trigger[][] resolveTriggers(Class<? extends Event> event) {
 		HandlerList eventHandlerList = getHandlerList(event);
 		assert eventHandlerList != null; // It had one at some point so this should remain true
-		return triggers.asMap().entrySet().stream()
+		Trigger[] matching = triggers.asMap().entrySet().stream()
 				.filter(entry -> entry.getKey().isAssignableFrom(event) && getHandlerList(entry.getKey()) == eventHandlerList)
 				.flatMap(entry -> entry.getValue().stream())
 				.distinct()
 				.toArray(Trigger[]::new);
+		if (matching.length == 0) return NO_TRIGGERS;
+
+		Map<Trigger, EventPriority> fixed = new IdentityHashMap<>();
+		for (Trigger trigger : matching) {
+			// A subclass can override getEvent() and return a different SkriptEvent on the next call.
+			if (trigger.getClass() != Trigger.class) continue;
+			EventPriority priority = trigger.getEvent().getFixedEventPriority();
+			if (priority != null) fixed.put(trigger, priority);
+		}
+		Trigger[][] byPriority = new Trigger[listeners.length][];
+		if (fixed.isEmpty()) {
+			Arrays.fill(byPriority, matching);
+			return byPriority;
+		}
+		for (PriorityListener listener : listeners) {
+			EventPriority priority = listener.priority;
+			byPriority[priority.ordinal()] = Arrays.stream(matching)
+					.filter(trigger -> fixed.getOrDefault(trigger, priority) == priority)
+					.toArray(Trigger[]::new);
+		}
+		return byPriority;
 	}
 
 	private static void invalidateDispatchCache() {
-		// Readers that already obtained a result may finish. New readers use a fresh generation
+		// Readers that already obtained a result may finish. New readers use a fresh generation.
 		if (!dispatchCache.isEmpty()) dispatchCache = new ConcurrentHashMap<>();
 	}
 
@@ -98,8 +121,9 @@ public final class SkriptEventHandler {
 	 */
 	private static void check(Event event, EventPriority priority) {
 		// get all triggers for this event, return if none
-		Trigger[] triggers = getTriggers(event.getClass());
-		if (triggers.length == 0) return;
+		Trigger[][] triggersByPriority = getTriggersByPriority(event.getClass());
+		if (triggersByPriority.length == 0) return;
+		Trigger[] triggers = triggersByPriority[priority.ordinal()];
 
 		// Check if this event should be treated as cancelled
 		boolean isCancelled = isCancelled(event);
@@ -111,10 +135,7 @@ public final class SkriptEventHandler {
 
 		for (Trigger trigger : triggers) {
 			SkriptEvent triggerEvent = trigger.getEvent();
-
-			// check if the trigger is at the right priority
-			if (triggerEvent.getEventPriority() != priority)
-				continue;
+			if (triggerEvent.getEventPriority() != priority) continue;
 
 			// check if the cancel state of the event is correct
 			if (!triggerEvent.getListeningBehavior().matches(isCancelled))
