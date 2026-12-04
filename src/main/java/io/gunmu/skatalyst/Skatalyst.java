@@ -11,6 +11,8 @@ import io.gunmu.skatalyst.compiler.BytecodeCompiler;
 import io.gunmu.skatalyst.compiler.CompiledCode;
 import io.gunmu.skatalyst.compiler.DirectFunction;
 import io.gunmu.skatalyst.compiler.debug.ClassExporter;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import org.bukkit.Bukkit;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.ApiStatus;
@@ -42,7 +44,7 @@ public final class Skatalyst {
 	private static final Object REJECTED = new Object();
 
 	private static final Object LIFECYCLE = new Object();
-	private static final Map<Scope, Set<Site>> TRACKED = new HashMap<>();
+	private static final Map<Scope, Set<Site>> TRACKED = new Reference2ObjectLinkedOpenHashMap<>();
 	private static final Set<Event> ESCAPED_LOCALS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 	private static @Nullable ThreadPoolExecutor worker;
 	private static volatile boolean enabled = true;
@@ -266,7 +268,7 @@ public final class Skatalyst {
 
 	private static Job claim(Site site) {
 		Job job = new Job(site, AddonRegistry.generation(), ClassExporter.generation());
-		TRACKED.computeIfAbsent(site.scope, scope -> new HashSet<>()).add(site);
+		TRACKED.computeIfAbsent(site.scope, scope -> new ReferenceLinkedOpenHashSet<>()).add(site);
 		site.state = job;
 		return job;
 	}
