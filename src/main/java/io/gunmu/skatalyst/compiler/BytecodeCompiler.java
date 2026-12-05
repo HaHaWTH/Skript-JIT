@@ -5,6 +5,7 @@ import ch.njol.skript.lang.Trigger;
 import ch.njol.skript.lang.TriggerItem;
 import ch.njol.skript.lang.TriggerSection;
 import io.gunmu.skatalyst.Skatalyst;
+import io.gunmu.skatalyst.compiler.ChunkLayout.Item;
 import io.gunmu.skatalyst.compiler.control.BranchOptimizations;
 import io.gunmu.skatalyst.compiler.debug.ClassExporter;
 import io.gunmu.skatalyst.compiler.optimize.CoreOptimizations;
@@ -36,12 +37,11 @@ import static org.objectweb.asm.Opcodes.*;
 @ApiStatus.Internal
 public final class BytecodeCompiler {
 
-	private static final int CHUNK_ITEMS = 32;
 	private static final int MAX_CODE_BYTES = 6_000;
 	private static final int ENTRY = 1;
 	private static final int EVENT = 2;
 	private static final int CURRENT = 3;
-	private static final int NEXT = 4;
+	static final int NEXT = 4;
 	private static final String HIDDEN_NAME = "io/gunmu/skatalyst/compiler/CompiledTrigger";
 	private static final String HIDDEN_FUNCTION = "io/gunmu/skatalyst/compiler/CompiledScalarFunction";
 	private static final String OBJECT = Type.getDescriptor(Object.class);
@@ -110,9 +110,10 @@ public final class BytecodeCompiler {
 		Set<BooleanSupplier> dependencies = Collections.newSetFromMap(new IdentityHashMap<>());
 		if (items.size() != 1 || optimizations.containsKey(trigger)) {
 			MethodHandle walkHandle = TriggerItem.skatalystWalkHandle();
-			for (int start = 0; start < items.size(); start += CHUNK_ITEMS) {
-				List<Item> chunkItems = items.subList(start, Math.min(start + CHUNK_ITEMS, items.size()));
-				installChunk(chunkItems, walkHandle, optimizations, optimized, entries, dependencies, export);
+			for (int start = 0; start < items.size(); ) {
+				int end = ChunkLayout.nextEnd(items, start);
+				installChunk(items.subList(start, end), walkHandle, optimizations, optimized, entries, dependencies, export);
+				start = end;
 			}
 		}
 		return new CompiledCode(entries, optimized, List.copyOf(dependencies), null);
@@ -125,7 +126,8 @@ public final class BytecodeCompiler {
 		}
 
 		List<TriggerItem> children = node instanceof TriggerSection section ? section.skatalystItems() : List.of();
-		items.add(new Item(node, children.isEmpty() ? null : children.getFirst(), following, exit, ancestorExit));
+		int entry = items.size();
+		items.add(null); // Reserve the lexical entry until the size of its subtree is known.
 		TriggerItem childExit = node instanceof LoopSection ? node : following;
 		// Branch tails can be retargeted to their enclosing section's continuation.
 		TriggerItem childAncestorExit = exit != null && exit != childExit ? exit : ancestorExit;
@@ -133,30 +135,30 @@ public final class BytecodeCompiler {
 			TriggerItem childFollowing = index + 1 < children.size() ? children.get(index + 1) : childExit;
 			collect(children.get(index), childFollowing, childExit, childAncestorExit, items, visited);
 		}
+		int loopItems = node instanceof LoopSection ? items.size() - entry : 0;
+		items.set(entry, new Item(node, children.isEmpty() ? null : children.getFirst(), following, exit, ancestorExit, loopItems));
 	}
 
 	private static void installChunk(List<Item> items, MethodHandle walkHandle, Map<TriggerItem, Optimization> plans,
 									 Set<TriggerItem> optimized, IdentityHashMap<TriggerItem, CompiledCode.Entry> entries,
 									 Set<BooleanSupplier> dependencies, ClassExporter.@Nullable Compilation export) {
-		EncodedChunk encoded = encodeChunk(items, walkHandle, plans);
-		if (encoded.length() > MAX_CODE_BYTES) {
-			if (items.size() > 1) {
-				int half = items.size() / 2;
-				installChunk(items.subList(0, half), walkHandle, plans, optimized, entries, dependencies, export);
-				installChunk(items.subList(half, items.size()), walkHandle, plans, optimized, entries, dependencies, export);
-				return;
+		switch (encodeChunk(items, walkHandle, plans)) {
+			case Split(int split) -> {
+				installChunk(items.subList(0, split), walkHandle, plans, optimized, entries, dependencies, export);
+				installChunk(items.subList(split, items.size()), walkHandle, plans, optimized, entries, dependencies, export);
 			}
-			encoded = encodeChunk(items, walkHandle, Map.of());
-		}
-		CompiledCode.Chunk chunk = encoded.link(export);
-		optimized.addAll(encoded.optimized());
-		dependencies.addAll(encoded.dependencies());
-		for (int index = 0; index < items.size(); index++) {
-			entries.put(items.get(index).node(), new CompiledCode.Entry(chunk, index));
+			case EncodedChunk encoded -> {
+				CompiledCode.Chunk chunk = encoded.link(export);
+				optimized.addAll(encoded.optimized());
+				dependencies.addAll(encoded.dependencies());
+				for (int index = 0; index < items.size(); index++) {
+					entries.put(items.get(index).node(), new CompiledCode.Entry(chunk, index));
+				}
+			}
 		}
 	}
 
-	private static EncodedChunk encodeChunk(List<Item> items, MethodHandle walkHandle, Map<TriggerItem, Optimization> optimizations) {
+	private static ChunkEncoding encodeChunk(List<Item> items, MethodHandle walkHandle, Map<TriggerItem, Optimization> optimizations) {
 		ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
 		writer.visit(V21, ACC_FINAL | ACC_SUPER, HIDDEN_NAME, null, "java/lang/Object",
 			new String[]{Type.getInternalName(CompiledCode.Chunk.class)});
@@ -164,20 +166,14 @@ public final class BytecodeCompiler {
 
 		MethodVisitor method = writer.visitMethod(ACC_PUBLIC, "walk", WALK_CHUNK, null, null);
 		Emitter emitter = new Emitter(new ClassBindings(writer), method, walkHandle, EVENT);
-		Label[] labels = new Label[items.size()];
-		Map<TriggerItem, Label> targets = new IdentityHashMap<>();
-		for (int index = 0; index < items.size(); index++) {
-			Label label = new Label();
-			labels[index] = label;
-			targets.put(items.get(index).node(), label);
-		}
+		ChunkDispatch dispatch = new ChunkDispatch(emitter, items);
+		Label[] labels = dispatch.labels;
 
 		Label body = new Label();
 		Label end = new Label();
 		Label handler = new Label();
 		Label invalid = new Label();
 		List<TriggerItem> optimized = new ArrayList<>();
-		List<ColdExit> coldExits = new ArrayList<>();
 		method.visitCode();
 		// skripts only need Exceptions
 		method.visitTryCatchBlock(body, end, handler, "java/lang/Exception");
@@ -191,6 +187,10 @@ public final class BytecodeCompiler {
 			Item item = items.get(index);
 			TriggerItem adjacent = index + 1 < items.size() ? items.get(index + 1).node() : null;
 			method.visitLabel(labels[index]);
+			int offset = labels[index].getOffset();
+			if (offset > MAX_CODE_BYTES) {
+				return new Split(ChunkLayout.split(items, labels, index, offset));
+			}
 			Optimization optimization = optimizations.get(item.node());
 			emitter.start(item.node(), optimization == null || !optimization.handlesOriginalExposure());
 			if (optimization != null) {
@@ -202,28 +202,16 @@ public final class BytecodeCompiler {
 
 			if (emitter.fixedSuccessor) {
 				if (adjacent == null || adjacent != emitter.successor) {
-					returnOrJump(emitter, targets, emitter.successor);
+					dispatch.fixedExit(emitter.successor);
 				}
 				continue;
 			}
 
-			// Lexical successors predict fast jumps. The actual cursor remains authoritative.
-			TriggerItem regionExit = lexicalSuccessor(items, emitter.regionTail);
-			method.visitVarInsn(ASTORE, NEXT);
-			if (adjacent != null && (item.expects(adjacent) || adjacent == regionExit)) {
-				Label cold = new Label();
-				method.visitVarInsn(ALOAD, NEXT);
-				emitter.loadConstant(adjacent, TriggerItem.class);
-				method.visitJumpInsn(IF_ACMPNE, cold);
-				coldExits.add(new ColdExit(cold, item, adjacent, regionExit));
-			} else {
-				emitExits(emitter, targets, item, null, regionExit);
-			}
+			dispatch.dynamicExit(item, adjacent, emitter.regionTail);
 		}
-		for (ColdExit exit : coldExits) {
-			method.visitLabel(exit.label());
-			emitExits(emitter, targets, exit.item(), exit.adjacent(), exit.regionExit());
-		}
+		Label endOfCases = new Label();
+		method.visitLabel(endOfCases);
+		dispatch.emitColdExits();
 
 		method.visitLabel(end);
 		method.visitLabel(invalid);
@@ -245,14 +233,24 @@ public final class BytecodeCompiler {
 		method.visitInsn(ATHROW);
 		Label methodEnd = new Label();
 		method.visitLabel(methodEnd);
+		if (methodEnd.getOffset() > MAX_CODE_BYTES) {
+			if (items.size() == 1) return encodeChunk(items, walkHandle, Map.of());
+			return new Split(ChunkLayout.split(items, labels, items.size(), endOfCases.getOffset()));
+		}
 		method.visitMaxs(0, 0);
 		method.visitEnd();
 		writer.visitEnd();
-		return new EncodedChunk(writer, emitter.bindings.constants, optimized, emitter.bindings.dependencies, methodEnd.getOffset());
+		return new EncodedChunk(writer, emitter.bindings.constants, optimized, emitter.bindings.dependencies);
+	}
+
+	private sealed interface ChunkEncoding permits Split, EncodedChunk {
+	}
+
+	private record Split(int index) implements ChunkEncoding {
 	}
 
 	private record EncodedChunk(ClassWriter writer, List<Object> constants, List<TriggerItem> optimized,
-								List<BooleanSupplier> dependencies, int length) {
+								List<BooleanSupplier> dependencies) implements ChunkEncoding {
 		private CompiledCode.Chunk link(ClassExporter.@Nullable Compilation export) {
 			return (CompiledCode.Chunk) BytecodeCompiler.link(writer, constants, export, false);
 		}
@@ -281,73 +279,6 @@ public final class BytecodeCompiler {
 		method.visitInsn(RETURN);
 		method.visitMaxs(0, 0);
 		method.visitEnd();
-	}
-
-	private static void branchTo(Emitter emitter, Map<TriggerItem, Label> targets, @Nullable TriggerItem node) {
-		Label target = targets.get(node);
-		if (target == null) {
-			return;
-		}
-		emitter.method.visitVarInsn(ALOAD, NEXT);
-		emitter.loadConstant(node, TriggerItem.class);
-		emitter.method.visitJumpInsn(IF_ACMPEQ, target);
-	}
-
-	private static @Nullable TriggerItem lexicalSuccessor(List<Item> items, @Nullable TriggerItem tail) {
-		if (tail != null) {
-			for (Item item : items) {
-				if (item.node() == tail) {
-					return item.following();
-				}
-			}
-		}
-		return null;
-	}
-
-	private static void emitExits(Emitter emitter, Map<TriggerItem, Label> targets, Item item,
-								  @Nullable TriggerItem adjacent, @Nullable TriggerItem regionExit) {
-		if (item.firstChild() != adjacent) {
-			branchTo(emitter, targets, item.firstChild());
-		}
-		if (item.following() != adjacent && item.following() != item.firstChild()) {
-			branchTo(emitter, targets, item.following());
-		}
-		if (item.exit() != adjacent && item.exit() != item.following() && item.exit() != item.firstChild()) {
-			branchTo(emitter, targets, item.exit());
-		}
-		TriggerItem ancestor = item.ancestorExit();
-		if (ancestor != adjacent && ancestor != item.exit() && ancestor != item.following() && ancestor != item.firstChild()) {
-			branchTo(emitter, targets, ancestor);
-		}
-		if (regionExit != adjacent && !item.expects(regionExit)) {
-			branchTo(emitter, targets, regionExit);
-		}
-		emitter.method.visitVarInsn(ALOAD, NEXT);
-		emitter.method.visitInsn(ARETURN);
-	}
-
-	private static void returnOrJump(Emitter emitter, Map<TriggerItem, Label> targets, @Nullable TriggerItem node) {
-		Label target = targets.get(node);
-		if (target != null) {
-			emitter.method.visitJumpInsn(GOTO, target);
-			return;
-		}
-		if (node == null) {
-			emitter.method.visitInsn(ACONST_NULL);
-		} else {
-			emitter.loadConstant(node, TriggerItem.class);
-		}
-		emitter.method.visitInsn(ARETURN);
-	}
-
-	private record Item(TriggerItem node, @Nullable TriggerItem firstChild, @Nullable TriggerItem following,
-						@Nullable TriggerItem exit, @Nullable TriggerItem ancestorExit) {
-		private boolean expects(TriggerItem item) {
-			return item == firstChild || item == following || item == exit || item == ancestorExit;
-		}
-	}
-
-	private record ColdExit(Label label, Item item, TriggerItem adjacent, @Nullable TriggerItem regionExit) {
 	}
 
 	@FunctionalInterface
@@ -470,7 +401,9 @@ public final class BytecodeCompiler {
 			method.visitMethodInsn(INVOKESTATIC, HIDDEN_NAME, name, WRITE_THROUGH, false);
 		}
 
-		/** Emits a separate scalar function variant with the same argument slots as the dispatcher. */
+		/**
+		 * Emits a separate scalar function variant with the same argument slots as the dispatcher
+		 */
 		public void emitFunctionVariant(Consumer<Emitter> body) {
 			String name = "variant$" + bindings.functionVariants++;
 			MethodVisitor variantMethod = bindings.writer.visitMethod(ACC_PRIVATE, name, INVOKE_FUNCTION, null, null);
@@ -494,7 +427,7 @@ public final class BytecodeCompiler {
 		}
 
 		/**
-		 * Loads an immutable list of local variable names used by a write guard.
+		 * Loads an immutable list of local variable names used by a write guard
 		 */
 		public void loadScalarWriteNames(List<String> names) {
 			loadLocalNameConstant(names, List.class);

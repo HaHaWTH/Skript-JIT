@@ -3,6 +3,7 @@ package io.gunmu.skatalyst;
 import ch.njol.skript.ScriptLoader;
 import ch.njol.skript.lang.Trigger;
 import ch.njol.skript.lang.TriggerItem;
+import ch.njol.skript.lang.TriggerSection;
 import ch.njol.skript.lang.parser.ParserInstance;
 import ch.njol.skript.lang.util.SimpleEvent;
 import io.gunmu.skatalyst.compiler.BytecodeCompiler;
@@ -12,11 +13,16 @@ import org.bukkit.event.HandlerList;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
 import org.skriptlang.skript.lang.script.Script;
 
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,6 +42,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.objectweb.asm.Opcodes.ARETURN;
+import static org.objectweb.asm.Opcodes.ASM5;
+import static org.objectweb.asm.Opcodes.IF_ACMPNE;
 import static org.objectweb.asm.Opcodes.INVOKESTATIC;
 import static org.objectweb.asm.Opcodes.NOP;
 import static org.objectweb.asm.Opcodes.POP;
@@ -116,6 +124,8 @@ public class BytecodeCompilerTest {
 			assertTrue(Skatalyst.forceCompile(trigger));
 			CompiledCode code = Skatalyst.compiledCode(trigger);
 			assertNotNull(code);
+			assertSame(code.entry(trigger).chunk(), code.entry(items[62]).chunk());
+			assertNotSame(code.entry(items[62]).chunk(), code.entry(items[63]).chunk());
 			assertNotSame(code.entry(items[0]).chunk(), code.entry(items[items.length - 1]).chunk());
 			RecordingEvent event = new RecordingEvent();
 			assertTrue(trigger.execute(event));
@@ -169,6 +179,46 @@ public class BytecodeCompilerTest {
 		RecordingEvent event = new RecordingEvent();
 		assertNull(start.walk(event));
 		assertEquals(List.of("first", "redirect"), event.trace);
+	}
+
+	@Test
+	public void sharesColdExitsByLocalTargetIdentity() throws ReflectiveOperationException {
+		var leftExit = new EqualItem("left");
+		var rightExit = new EqualItem("right");
+		var left = new RecordingSection(new RedirectItem(leftExit), new RedirectItem(leftExit), new RecordingItem("skipped"));
+		var right = new RecordingSection(new RedirectItem(rightExit), new RedirectItem(rightExit), new RecordingItem("skipped"));
+		Trigger trigger = trigger(left, leftExit, right, rightExit);
+
+		List<Label> cold = new ArrayList<>();
+		byte[] bytes = SkatalystExecutionTest.generatedChunkBytes(trigger, Map.of(), 64);
+		new ClassReader(bytes).accept(new ClassVisitor(ASM5) {
+			@Override
+			public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+				if (!name.equals("walk")) return null;
+				return new MethodVisitor(ASM5) {
+					@Override
+					public void visitLdcInsn(Object value) {
+						// Only branch destinations contribute to this assertion.
+					}
+
+					@Override
+					public void visitJumpInsn(int opcode, Label label) {
+						if (opcode == IF_ACMPNE) cold.add(label);
+					}
+				};
+			}
+		}, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+		assertEquals(10, cold.size());
+		// The paths are return-next, test-left-then-return, and test-right-then-return.
+		assertEquals(3, new HashSet<>(cold).size());
+
+		var code = BytecodeCompiler.compile(trigger, Map.of());
+		var fromLeft = new RecordingEvent();
+		assertNull(code.entry(left).walk(fromLeft));
+		assertEquals(List.of("redirect", "left", "redirect", "right"), fromLeft.trace);
+		var fromRight = new RecordingEvent();
+		assertNull(code.entry(right.skatalystItems().get(1)).walk(fromRight));
+		assertEquals(List.of("redirect", "right"), fromRight.trace);
 	}
 
 	@Test
@@ -252,9 +302,46 @@ public class BytecodeCompilerTest {
 	}
 
 	private static Trigger trigger(TriggerItem... items) {
-		for (int index = 1; index < items.length; index++)
+		return new Trigger(null, "Skatalyst bytecode fixture", new SimpleEvent(), chain(items));
+	}
+
+	private static List<TriggerItem> chain(TriggerItem... items) {
+		for (int index = 1; index < items.length; index++) {
 			items[index - 1].setNext(items[index]);
-		return new Trigger(null, "Skatalyst bytecode fixture", new SimpleEvent(), List.of(items));
+		}
+		return List.of(items);
+	}
+
+	private static final class RecordingSection extends TriggerSection {
+		RecordingSection(TriggerItem... items) {
+			setTriggerItems(chain(items));
+		}
+
+		@Override
+		protected @Nullable TriggerItem walk(Event event) {
+			return walk(event, true);
+		}
+
+		@Override
+		public String toString(@Nullable Event event, boolean debug) {
+			return "recording section";
+		}
+	}
+
+	private static final class EqualItem extends RecordingItem {
+		EqualItem(String name) {
+			super(name);
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof EqualItem;
+		}
+
+		@Override
+		public int hashCode() {
+			return 1;
+		}
 	}
 
 	private static final class RecordingEvent extends Event {
