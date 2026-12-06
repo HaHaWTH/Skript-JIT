@@ -42,7 +42,7 @@ public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProvi
 		Class<?> returnType = Utils.getComponentType(functionReturnType);
 		if (CollectionUtils.containsSuperclass(expectedReturnTypes, returnType)) {
 			// Function returns expected type already
-			this.returnTypes = new Class[] {returnType};
+			this.returnTypes = new Class[]{returnType};
 			this.returnType = (Class<T>) returnType;
 		} else {
 			// Return value needs to be converted
@@ -58,7 +58,7 @@ public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProvi
 		if (execute == null) {
 			values = null;
 		} else if (!execute.getClass().isArray()) {
-			values = new Object[] {execute};
+			values = new Object[]{execute};
 		} else {
 			values = (Object[]) execute;
 		}
@@ -70,7 +70,9 @@ public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProvi
 		return converted;
 	}
 
-	/** Reads a single value for a compiled consumer which will never request this evaluation's keys. */
+	/**
+	 * Reads a single value for a compiled consumer which will never request this evaluation's keys.
+	 */
 	@ApiStatus.Internal
 	public final @Nullable T skatalystGetSingle(Event event) {
 		Object result = reference.execute(event);
@@ -81,7 +83,9 @@ public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProvi
 		return values.length == 0 ? null : values[0];
 	}
 
-	/** Evaluates a value-only comparison, retaining the ordinary quantifier if the live result is plural. */
+	/**
+	 * Evaluates a value-only comparison, retaining the ordinary quantifier if the live result is plural.
+	 */
 	@ApiStatus.Internal
 	public final boolean skatalystCheck(Event event, Predicate<? super T> checker, boolean negated) {
 		Object result = reference.execute(event);
