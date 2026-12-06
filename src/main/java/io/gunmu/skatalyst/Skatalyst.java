@@ -20,8 +20,6 @@ import org.jetbrains.annotations.Nullable;
 import org.skriptlang.skript.common.function.Signature;
 
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;

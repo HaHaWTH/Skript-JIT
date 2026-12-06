@@ -1,5 +1,6 @@
 package ch.njol.skript.lang.function;
 
+import ch.njol.skript.SkriptAPIException;
 import ch.njol.skript.lang.Expression;
 import ch.njol.skript.lang.KeyProviderExpression;
 import ch.njol.skript.lang.SkriptParser.ParseResult;
@@ -9,6 +10,7 @@ import ch.njol.util.Kleenean;
 import ch.njol.util.coll.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.bukkit.event.Event;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.skriptlang.skript.common.function.FunctionReference;
@@ -19,6 +21,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 
 public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProviderExpression<T> {
 
@@ -60,29 +63,61 @@ public class ExprFunctionCall<T> extends SimpleExpression<T> implements KeyProvi
 			values = (Object[]) execute;
 		}
 
+		String[] keys = takeReturnKeys();
+		T[] converted = convertValues(values, keys);
+		cache.put(event, values == null || values.length == 0 || keys == null
+			? generateNumericalKeys(converted.length) : ArrayUtils.removeAllOccurrences(keys, null));
+		return converted;
+	}
+
+	/** Reads a single value for a compiled consumer which will never request this evaluation's keys. */
+	@ApiStatus.Internal
+	public final @Nullable T skatalystGetSingle(Event event) {
+		Object result = reference.execute(event);
+		if (result == null || !result.getClass().isArray()) return finishScalar(result);
+		// A live reference can resolve to a replacement function with a different return cardinality.
+		T[] values = convertValues((Object[]) result, takeReturnKeys());
+		if (values.length > 1) throw new SkriptAPIException("Call to getSingle() on a non-single expression");
+		return values.length == 0 ? null : values[0];
+	}
+
+	/** Evaluates a value-only comparison, retaining the ordinary quantifier if the live result is plural. */
+	@ApiStatus.Internal
+	public final boolean skatalystCheck(Event event, Predicate<? super T> checker, boolean negated) {
+		Object result = reference.execute(event);
+		if (result != null && result.getClass().isArray()) {
+			return SimpleExpression.check(convertValues((Object[]) result, takeReturnKeys()), checker, negated, getAnd());
+		}
+		T value = finishScalar(result);
+		return negated ^ (value != null && checker.test(value));
+	}
+
+	private String @Nullable [] takeReturnKeys() {
 		String[] keys = reference.function().returnedKeys();
 		reference.function().resetReturnValue();
+		return keys;
+	}
 
-		//noinspection unchecked
-		T[] convertedValues = (T[]) Array.newInstance(returnType, values != null ? values.length : 0);
-		if (values == null || values.length == 0) {
-			cache.put(event, new String[0]);
-			return convertedValues;
-		}
+	private @Nullable T finishScalar(@Nullable Object result) {
+		String[] keys = takeReturnKeys();
+		if (result == null) return null;
+		T value = Converters.convert(result, returnTypes);
+		// Match the array conversion's treatment of a function-provided key on a failed conversion.
+		if (value == null && keys != null) keys[0] = null;
+		return value;
+	}
 
-		Converters.convert(values, convertedValues, returnTypes);
+	@SuppressWarnings("unchecked")
+	private T[] convertValues(Object @Nullable [] values, String @Nullable [] keys) {
+		T[] converted = (T[]) Array.newInstance(returnType, values == null ? 0 : values.length);
+		if (converted.length == 0) return converted;
+		Converters.convert(values, converted, returnTypes);
 		if (keys != null) {
-			for (int i = 0; i < convertedValues.length; i++) {
-				if (convertedValues[i] == null)
-					keys[i] = null;
+			for (int i = 0; i < converted.length; i++) {
+				if (converted[i] == null) keys[i] = null;
 			}
-			convertedValues = ArrayUtils.removeAllOccurrences(convertedValues, null);
-			cache.put(event, ArrayUtils.removeAllOccurrences(keys, null));
-		} else {
-			convertedValues = ArrayUtils.removeAllOccurrences(convertedValues, null);
-			cache.put(event, generateNumericalKeys(convertedValues.length));
 		}
-		return convertedValues;
+		return ArrayUtils.removeAllOccurrences(converted, null);
 	}
 
 	@Override

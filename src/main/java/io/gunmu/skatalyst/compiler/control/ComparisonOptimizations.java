@@ -6,6 +6,7 @@ import ch.njol.skript.expressions.arithmetic.ArithmeticGettable;
 import ch.njol.skript.expressions.arithmetic.ExprArithmetic;
 import ch.njol.skript.lang.Expression;
 import ch.njol.skript.lang.Variable;
+import ch.njol.skript.lang.function.ExprFunctionCall;
 import ch.njol.skript.lang.util.SimpleLiteral;
 import io.gunmu.skatalyst.compiler.BytecodeCompiler;
 import org.bukkit.event.Event;
@@ -41,6 +42,15 @@ public final class ComparisonOptimizations {
 		if (binary == null) {
 			return null;
 		}
+		if (binary.first().getClass() == ExprFunctionCall.class || binary.second().getClass() == ExprFunctionCall.class) {
+			return emitter -> {
+				// boolean passed = condition.skatalystCheckFunctionOperands(event);
+				emitter.loadConstant(condition, CondCompare.class);
+				emitter.loadEvent();
+				emitter.method().visitMethodInsn(INVOKEVIRTUAL, COMPARE, "skatalystCheckFunctionOperands",
+					Type.getMethodDescriptor(Type.BOOLEAN_TYPE, EVENT), false);
+			};
+		}
 		Operand first = operand(binary.first());
 		Operand second = operand(binary.second());
 		if (first == null || second == null)
@@ -52,7 +62,7 @@ public final class ComparisonOptimizations {
 		if (!longs && !doubles) {
 			return null;
 		}
-		return new Comparison(condition, first, second, binary.relation(), condition.isNegated(), fixedNumber, longs, doubles);
+		return new NumericComparison(condition, first, second, binary.relation(), condition.isNegated(), fixedNumber, longs, doubles);
 	}
 
 	private static boolean usesNumberComparator(Class<? extends Number> type) {
@@ -111,9 +121,14 @@ public final class ComparisonOptimizations {
 		void emit(BytecodeCompiler.Emitter emitter);
 	}
 
-	record Comparison(CondCompare condition, Operand first, Operand second, Relation relation, boolean negated,
-					  boolean fixedNumber, boolean longs, boolean doubles) {
-		void emit(BytecodeCompiler.Emitter emitter) {
+	interface Comparison {
+		void emit(BytecodeCompiler.Emitter emitter);
+	}
+
+	private record NumericComparison(CondCompare condition, Operand first, Operand second, Relation relation, boolean negated,
+									 boolean fixedNumber, boolean longs, boolean doubles) implements Comparison {
+		@Override
+		public void emit(BytecodeCompiler.Emitter emitter) {
 			MethodVisitor method = emitter.method();
 			Label absent = new Label();
 			Label result = new Label();

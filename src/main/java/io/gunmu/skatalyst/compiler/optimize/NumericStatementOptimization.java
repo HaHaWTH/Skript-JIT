@@ -8,6 +8,7 @@ import ch.njol.skript.expressions.arithmetic.ArithmeticGettable;
 import ch.njol.skript.expressions.arithmetic.ExprArithmetic;
 import ch.njol.skript.lang.Expression;
 import ch.njol.skript.lang.Variable;
+import ch.njol.skript.lang.function.ExprFunctionCall;
 import ch.njol.skript.lang.util.ConvertedExpression;
 import ch.njol.skript.variables.Variables;
 import io.gunmu.skatalyst.compiler.BytecodeCompiler;
@@ -93,6 +94,7 @@ public final class NumericStatementOptimization implements BytecodeCompiler.Opti
 	private static int nodes(ArithmeticGettable<?> tree, int budget) {
 		if (budget <= 0) return -1;
 		if (tree instanceof ArithmeticExpressionInfo<?> leaf) {
+			if (leaf.expression().getClass() == ExprFunctionCall.class) return 1;
 			Expression<?> expression = unwrap(leaf.expression());
 			return CoreOptimizations.scalarLocal(expression) != null || NumericSlots.literal(expression) != null ? 1 : -1;
 		}
@@ -226,6 +228,16 @@ public final class NumericStatementOptimization implements BytecodeCompiler.Opti
 		MethodVisitor method = emitter.method();
 		if (tree instanceof ArithmeticExpressionInfo<?> leaf) {
 			emitter.loadConstant(leaf, ArithmeticExpressionInfo.class);
+			if (leaf.expression().getClass() == ExprFunctionCall.class) {
+				// leaf.skatalystValueOrDefault(call.skatalystGetSingle(event))
+				emitter.loadConstant(leaf.expression(), ExprFunctionCall.class);
+				emitter.loadEvent();
+				method.visitMethodInsn(INVOKEVIRTUAL, Type.getInternalName(ExprFunctionCall.class), "skatalystGetSingle",
+					Type.getMethodDescriptor(OBJECT, EVENT), false);
+				method.visitMethodInsn(INVOKEVIRTUAL, Type.getInternalName(ArithmeticExpressionInfo.class), "skatalystValueOrDefault",
+					Type.getMethodDescriptor(OBJECT, OBJECT), false);
+				return;
+			}
 			emitter.loadEvent();
 			method.visitMethodInsn(INVOKEVIRTUAL, Type.getInternalName(ArithmeticExpressionInfo.class), "get",
 				Type.getMethodDescriptor(OBJECT, EVENT), false);

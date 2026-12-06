@@ -16,6 +16,7 @@ import ch.njol.skript.lang.TriggerSection;
 import ch.njol.skript.lang.SkriptParser.ParseResult;
 import ch.njol.skript.lang.UnparsedLiteral;
 import ch.njol.skript.lang.VerboseAssert;
+import ch.njol.skript.lang.function.ExprFunctionCall;
 import ch.njol.skript.lang.util.SimpleLiteral;
 import ch.njol.skript.log.ErrorQuality;
 import ch.njol.skript.log.ParseLogHandler;
@@ -323,10 +324,7 @@ public class CondCompare extends Condition implements VerboseAssert {
 		final Expression<?> third = this.third;
 		// if we are directly comparing the equality of two AND lists, we should change behavior to
 		// compare element-wise, instead of comparing everything to everything.
-		if (relation == Relation.EQUAL && third == null &&
-				first.getAnd() && !first.isSingle() &&
-				second.getAnd() && !second.isSingle())
-			return compareLists(event);
+		if (comparesLists()) return compareLists(event);
 
 		return first.check(event, (Predicate<Object>) o1 ->
 			second.check(event, (Predicate<Object>) o2 -> {
@@ -373,6 +371,28 @@ public class CondCompare extends Condition implements VerboseAssert {
 	@ApiStatus.Internal
 	public record BinaryComparison(Expression<?> first, Expression<?> second, Relation relation,
 							  @Nullable Comparator<?, ?> comparator) {}
+
+	private boolean comparesLists() {
+		return relation == Relation.EQUAL && third == null
+			&& first.getAnd() && !first.isSingle() && second.getAnd() && !second.isSingle();
+	}
+
+	/** Checks a binary comparison whose compiled consumer only needs the function's values. */
+	@ApiStatus.Internal
+	public final boolean skatalystCheckFunctionOperands(Event event) {
+		if (comparesLists()) return compareLists(event);
+		Predicate<Object> checkLeft = left -> {
+			Predicate<Object> checkRight = right -> skatalystTestValues(left, right);
+			if (second.getClass() == ExprFunctionCall.class) {
+				return ((ExprFunctionCall<?>) second).skatalystCheck(event, checkRight, false);
+			}
+			return second.check(event, checkRight);
+		};
+		if (first.getClass() == ExprFunctionCall.class) {
+			return ((ExprFunctionCall<?>) first).skatalystCheck(event, checkLeft, isNegated());
+		}
+		return first.check(event, checkLeft, isNegated());
+	}
 
 	/** Tests the already evaluated pair; the caller applies the condition's negation. */
 	@ApiStatus.Internal
